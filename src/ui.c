@@ -586,8 +586,47 @@ static void draw_popup_contents(HDC hdc, const RECT *rc, const AppState *state) 
     DrawTextW(hdc, wfoot, -1, &r_foot, DT_LEFT | DT_SINGLELINE);
 }
 
+static void draw_dark_button(const DRAWITEMSTRUCT *dis) {
+    HDC hdc = dis->hDC;
+    RECT rc = dis->rcItem;
+    bool pressed = (dis->itemState & ODS_SELECTED) != 0;
+    bool focused = (dis->itemState & ODS_FOCUS) != 0;
+
+    HBRUSH outer_bg = CreateSolidBrush(RGB(24, 24, 27));
+    FillRect(hdc, &rc, outer_bg);
+    DeleteObject(outer_bg);
+
+    COLORREF fill_col = pressed ? RGB(63, 63, 70) : RGB(39, 39, 42);
+    COLORREF border_col = focused ? RGB(113, 113, 122) : RGB(63, 63, 70);
+    HBRUSH fill = CreateSolidBrush(fill_col);
+    HPEN pen = CreatePen(PS_SOLID, 1, border_col);
+    HGDIOBJ old_br = SelectObject(hdc, fill);
+    HGDIOBJ old_pen = SelectObject(hdc, pen);
+    RoundRect(hdc, rc.left, rc.top, rc.right, rc.bottom, 6, 6);
+    SelectObject(hdc, old_br);
+    SelectObject(hdc, old_pen);
+    DeleteObject(fill);
+    DeleteObject(pen);
+
+    wchar_t text[64] = {0};
+    GetWindowTextW(dis->hwndItem, text, ARRAYSIZE(text));
+
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, RGB(244, 244, 245));
+    SelectObject(hdc, g_font_small);
+    DrawTextW(hdc, text, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+}
+
 static LRESULT CALLBACK popup_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
+        case WM_DRAWITEM: {
+            const DRAWITEMSTRUCT *dis = (const DRAWITEMSTRUCT *)lParam;
+            if (dis && dis->CtlType == ODT_BUTTON) {
+                draw_dark_button(dis);
+                return TRUE;
+            }
+            break;
+        }
         case WM_PAINT: {
             PAINTSTRUCT ps;
             HDC hdc = BeginPaint(hwnd, &ps);
@@ -827,17 +866,17 @@ void ui_show_popup(HINSTANCE hInst, HWND main_hwnd, AppState *state, bool activa
             main_hwnd, NULL, hInst, NULL
         );
 
-        g_btn_close = CreateWindowW(L"BUTTON", L"Close", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+        g_btn_close = CreateWindowW(L"BUTTON", L"Close", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
                                     0, 0, 60, 24, g_popup, (HMENU)ID_BTN_CLOSE, hInst, NULL);
-        g_btn_check = CreateWindowW(L"BUTTON", L"Check Now", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+        g_btn_check = CreateWindowW(L"BUTTON", L"Check Now", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
                                     0, 0, 90, 26, g_popup, (HMENU)ID_BTN_CHECK_NOW, hInst, NULL);
-        g_btn_s1h = CreateWindowW(L"BUTTON", L"Snooze 1h", WS_CHILD | BS_PUSHBUTTON,
+        g_btn_s1h = CreateWindowW(L"BUTTON", L"Snooze 1h", WS_CHILD | BS_OWNERDRAW,
                                   0, 0, 76, 26, g_popup, (HMENU)ID_BTN_SNOOZE_1H, hInst, NULL);
-        g_btn_s4h = CreateWindowW(L"BUTTON", L"Snooze 4h", WS_CHILD | BS_PUSHBUTTON,
+        g_btn_s4h = CreateWindowW(L"BUTTON", L"Snooze 4h", WS_CHILD | BS_OWNERDRAW,
                                   0, 0, 76, 26, g_popup, (HMENU)ID_BTN_SNOOZE_4H, hInst, NULL);
-        g_btn_sreset = CreateWindowW(L"BUTTON", L"Until Reset", WS_CHILD | BS_PUSHBUTTON,
+        g_btn_sreset = CreateWindowW(L"BUTTON", L"Until Reset", WS_CHILD | BS_OWNERDRAW,
                                      0, 0, 90, 26, g_popup, (HMENU)ID_BTN_SNOOZE_RESET, hInst, NULL);
-        g_btn_errlog = CreateWindowW(L"BUTTON", L"Open Error Log", WS_CHILD | BS_PUSHBUTTON,
+        g_btn_errlog = CreateWindowW(L"BUTTON", L"Open Error Log", WS_CHILD | BS_OWNERDRAW,
                                      0, 0, 110, 26, g_popup, (HMENU)ID_BTN_OPEN_ERRLOG, hInst, NULL);
 
         SendMessageW(g_btn_close, WM_SETFONT, (WPARAM)g_font_small, TRUE);
