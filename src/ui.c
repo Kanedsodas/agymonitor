@@ -236,12 +236,21 @@ static void draw_popup_contents(HDC hdc, const RECT *rc, const AppState *state) 
 
             /* Sub-info: reset countdown + baseline */
             char cd[32], sub[140];
-            format_countdown(e->reset_utc, now_utc, cd, sizeof(cd));
-            if (e->is_weekly) {
-                snprintf(sub, sizeof(sub), "Baseline: %.1f%% (%+.1f%%)   |   Resets in %s",
-                         e->baseline_pct, e->delta_pct, cd);
+            if (e->reset_utc == 0) {
+                if (e->is_weekly) {
+                    snprintf(sub, sizeof(sub), "Baseline: %.1f%% (%+.1f%%)   |   Window not started",
+                             e->baseline_pct, e->delta_pct);
+                } else {
+                    snprintf(sub, sizeof(sub), "Window not started");
+                }
             } else {
-                snprintf(sub, sizeof(sub), "Resets in %s", cd);
+                format_countdown(e->reset_utc, now_utc, cd, sizeof(cd));
+                if (e->is_weekly) {
+                    snprintf(sub, sizeof(sub), "Baseline: %.1f%% (%+.1f%%)   |   Resets in %s",
+                             e->baseline_pct, e->delta_pct, cd);
+                } else {
+                    snprintf(sub, sizeof(sub), "Resets in %s", cd);
+                }
             }
             wchar_t wsub[140];
             MultiByteToWideChar(CP_UTF8, 0, sub, -1, wsub, ARRAYSIZE(wsub));

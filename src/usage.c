@@ -46,7 +46,7 @@ static bool parse_iso8601_utc(const char *iso, time_t *out_utc) {
     if (sscanf(iso, "%4d-%2d-%2dT%2d:%2d:%2d", &y, &m, &d, &H, &M, &S) != 6) {
         return false;
     }
-    if (y < 2020 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31 ||
+    if (y < 1970 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31 ||
         H < 0 || H > 23 || M < 0 || M > 59 || S < 0 || S > 60) {
         return false;
     }
@@ -170,12 +170,19 @@ bool parse_agy_usage(const char *output, time_t now_utc, const AppConfig *cfg, U
 
             e->is_weekly = contains_icase(e->limit_type, "weekly");
             if (e->is_weekly) {
-                double rem_sec = difftime(e->reset_utc, now_utc);
-                if (rem_sec < 0.0) rem_sec = 0.0;
-                if (rem_sec > (double)weekly_window_sec) rem_sec = (double)weekly_window_sec;
-                e->baseline_pct = (rem_sec / (double)weekly_window_sec) * 100.0;
-                e->delta_pct = (double)e->remaining_pct - e->baseline_pct;
-                e->below_baseline = ((double)e->remaining_pct < e->baseline_pct);
+                if (e->reset_utc == 0) {
+                    /* Epoch 0 (1970-01-01T00:00:00Z) means the quota window hasn't started yet */
+                    e->baseline_pct = 100.0;
+                    e->delta_pct = (double)e->remaining_pct - 100.0;
+                    e->below_baseline = (e->remaining_pct < 100);
+                } else {
+                    double rem_sec = difftime(e->reset_utc, now_utc);
+                    if (rem_sec < 0.0) rem_sec = 0.0;
+                    if (rem_sec > (double)weekly_window_sec) rem_sec = (double)weekly_window_sec;
+                    e->baseline_pct = (rem_sec / (double)weekly_window_sec) * 100.0;
+                    e->delta_pct = (double)e->remaining_pct - e->baseline_pct;
+                    e->below_baseline = ((double)e->remaining_pct < e->baseline_pct);
+                }
             } else {
                 e->baseline_pct = 0.0;
                 e->delta_pct = 0.0;

@@ -53,6 +53,17 @@ int main(void) {
     assert(fabs(snap.entries[0].baseline_pct - 50.0) < 0.01);
     assert(snap.entries[0].below_baseline == true);
 
+    /* 2b. Unstarted window (1970-01-01T00:00:00Z) at 100% -> valid, not below baseline */
+    const char *epoch_sample =
+        "Gemini Models\tWeekly Limit Remaining\t85%\t2026-12-08T06:07:05Z\n"
+        "Claude and GPT models\tWeekly Limit Remaining\t100%\t1970-01-01T00:00:00Z\n"
+        "Claude and GPT models\tFive Hour Limit Remaining\t100%\t1970-01-01T00:00:00Z\n";
+    assert(parse_agy_usage(epoch_sample, now, &cfg, &snap));
+    assert(snap.count == 3);
+    assert(snap.entries[1].reset_utc == 0);
+    assert(snap.entries[1].below_baseline == false);
+    assert(fabs(snap.entries[1].baseline_pct - 100.0) < 0.01);
+
     /* 3. Changed API format -> must fail with descriptive error */
     UsageSnapshot bad;
     assert(!parse_agy_usage("New API JSON: {\"quota\": 50}", now, &cfg, &bad));
