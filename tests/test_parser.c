@@ -4,7 +4,21 @@
 #include <math.h>
 #include <string.h>
 
-int main(void) {
+int main(int argc, char **argv) {
+    if (argc > 1 && strcmp(argv[1], "--live") == 0) {
+        AppConfig live_cfg = {
+            .agy_timeout_ms = DEFAULT_AGY_TIMEOUT_MS,
+            .weekly_window_sec = DEFAULT_WEEKLY_WINDOW_SEC
+        };
+        UsageSnapshot live;
+        fetch_and_parse_usage(&live_cfg, &live);
+        if (!live.valid) {
+            fprintf(stderr, "Live test failed: %s\n", live.error_msg);
+            return 1;
+        }
+        printf("Live test passed (%d quotas parsed on hidden desktop)!\n", live.count);
+        return 0;
+    }
     /* 1. Valid output test */
     const char *sample =
         "Gemini Models\tWeekly Limit Remaining\t87%\t2026-12-08T12:33:44Z\n"

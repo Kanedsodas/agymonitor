@@ -231,8 +231,11 @@ void fetch_and_parse_usage(const AppConfig *cfg, UsageSnapshot *out) {
                                FILE_SHARE_READ | FILE_SHARE_WRITE,
                                &sa, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
 
+    HDESK hdesk = CreateDesktopW(L"AgyMonitorHiddenDesktop", NULL, NULL, 0, GENERIC_ALL, NULL);
+
     STARTUPINFOW si = {0};
     si.cb = sizeof(si);
+    si.lpDesktop = hdesk ? L"AgyMonitorHiddenDesktop" : NULL;
     si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
     si.wShowWindow = SW_HIDE;
     si.hStdOutput = write_pipe;
@@ -261,6 +264,7 @@ void fetch_and_parse_usage(const AppConfig *cfg, UsageSnapshot *out) {
     if (!ok) {
         DWORD err = GetLastError();
         CloseHandle(read_pipe);
+        if (hdesk) CloseDesktop(hdesk);
         snprintf(out->error_msg, sizeof(out->error_msg),
                  "Failed to launch 'agy usage' (Win32 error %lu). Is agy in PATH?", err);
         return;
@@ -284,6 +288,7 @@ void fetch_and_parse_usage(const AppConfig *cfg, UsageSnapshot *out) {
         TerminateProcess(pi.hProcess, 1);
         CloseHandle(pi.hProcess);
         CloseHandle(pi.hThread);
+        if (hdesk) CloseDesktop(hdesk);
         safe_copy(out->raw_output, sizeof(out->raw_output), buf, total);
         snprintf(out->error_msg, sizeof(out->error_msg),
                  "'agy usage' timed out after %ds.", timeout_ms / 1000);
@@ -294,6 +299,7 @@ void fetch_and_parse_usage(const AppConfig *cfg, UsageSnapshot *out) {
     GetExitCodeProcess(pi.hProcess, &exit_code);
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
+    if (hdesk) CloseDesktop(hdesk);
 
     if (exit_code != 0) {
         safe_copy(out->raw_output, sizeof(out->raw_output), buf, total);
