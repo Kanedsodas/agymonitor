@@ -235,6 +235,14 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 case ID_MENU_OPEN_CONFIG:
                     config_open_file(g_app.exe_dir);
                     return 0;
+                case ID_MENU_TOGGLE_ICON_MODE:
+                    g_app.cfg.tray_icon_mode =
+                        (g_app.cfg.tray_icon_mode == TRAY_MODE_DELTA)
+                            ? TRAY_MODE_CIRCLE
+                            : TRAY_MODE_DELTA;
+                    config_save_tray_mode(g_app.exe_dir, g_app.cfg.tray_icon_mode);
+                    ui_update_tray(hwnd, &g_app);
+                    return 0;
                 case ID_BTN_OPEN_ERRLOG:
                     open_error_log();
                     return 0;

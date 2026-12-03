@@ -10,12 +10,13 @@ A lightweight, zero-dependency Win32 C11 system tray utility that monitors your 
 - **Presence-Aware & Snoozable**: Uses Windows idle detection (`GetLastInputInfo`, 3 min threshold) and session lock notifications (`WTSRegisterSessionNotification`) so popups wait until you're back. Includes **Snooze 1h**, **Snooze 4h**, and **Until Reset** buttons.
 - **Visible Error Reporting**: If `agy usage` fails, times out, or changes output format, the tray icon turns red, the popup displays the error and raw output snippet, and details are written to `logs/errors.log`.
 - **Per-Window CSV Logging**: Appends snapshots to `logs/<reset_utc>__<model>__<limit_type>.csv` next to `agymonitor.exe`, keeping separate files when a quota window resets.
-- **Tray Controls**: Left-click to toggle the status popup; right-click for **Show Status**, **Check Now**, **Open Logs Folder**, **Open Config (INI)**, **Start with Windows** (`HKCU\...\Run`), **Clear Snoozes**, and **Exit**.
+- **Tray Controls**: Left-click to toggle the status popup; right-click for **Show Status**, **Check Now**, **Open Logs Folder**, **Open Config (INI)**, **Delta Text Tray Icon**, **Start with Windows** (`HKCU\...\Run`), **Clear Snoozes**, and **Exit**.
 - **Configurable via `agymonitor.ini`**: Created automatically next to `agymonitor.exe` on first run and reloaded automatically on each check:
   - `[polling]`: `min_poll_sec` (300), `max_poll_sec` (1800), `away_min_poll_sec` (900), `agy_timeout_ms` (20000)
   - `[presence]`: `idle_away_sec` (180)
   - `[snooze]`: `snooze_1_sec` (3600), `snooze_2_sec` (14400)
   - `[quota]`: `weekly_window_sec` (604800)
+  - `[tray]`: `icon_mode` (`circle` or `delta`), `track` (`weekly`, `five_hour`, `all`, or filter text like `gemini weekly`), `bg_color` (`#18181B` or `transparent`), `color_ok` (`#22C55E`), `color_warn` (`#F59E0B`), `color_err` (`#EF4444`)
 
 ## Requirements
 

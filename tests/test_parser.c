@@ -81,6 +81,35 @@ int main(void) {
     assert(compute_next_interval_sec(&snap, &snap, true, true, &cfg) == cfg.max_poll_sec);
     assert(compute_next_interval_sec(&snap, &prev, true, false, &cfg) >= cfg.away_min_poll_sec);
 
+    /* 5. Tray delta calculation (weekly, five_hour, all, unstarted skip, filter) */
+    const char *tray_sample =
+        "Gemini Models\tWeekly Limit Remaining\t85%\t2026-12-08T12:00:00Z\n"
+        "Gemini Models\tFive Hour Limit Remaining\t40%\t2026-12-05T02:30:00Z\n"
+        "Claude and GPT models\tWeekly Limit Remaining\t100%\t1970-01-01T00:00:00Z\n";
+    /* At now = 2026-12-05T00:00:00Z:
+       - Gemini Weekly: 3.5d left -> 50% baseline -> +35% delta
+       - Gemini 5h: 2.5h left -> 50% baseline -> -10% delta
+       - Claude Weekly: unstarted (skipped!) */
+    assert(parse_agy_usage(tray_sample, now, &cfg, &snap));
+
+    int tdelta = 0;
+    bool tfound = false;
+    snprintf(cfg.tray_track, sizeof(cfg.tray_track), "weekly");
+    assert(compute_tray_delta(&snap, &cfg, &tdelta, &tfound));
+    assert(tfound && tdelta == 35);
+
+    snprintf(cfg.tray_track, sizeof(cfg.tray_track), "five_hour");
+    assert(compute_tray_delta(&snap, &cfg, &tdelta, &tfound));
+    assert(tfound && tdelta == -10);
+
+    snprintf(cfg.tray_track, sizeof(cfg.tray_track), "all");
+    assert(compute_tray_delta(&snap, &cfg, &tdelta, &tfound));
+    assert(tfound && tdelta == -10);
+
+    snprintf(cfg.tray_track, sizeof(cfg.tray_track), "claude");
+    assert(compute_tray_delta(&snap, &cfg, &tdelta, &tfound));
+    assert(!tfound); /* only Claude entry is unstarted */
+
     printf("All parser, baseline, and scheduler tests passed!\n");
     return 0;
 }

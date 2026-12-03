@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <math.h>
 
 static void safe_copy(char *dst, size_t dst_sz, const char *src, size_t len) {
     if (dst_sz == 0) return;
@@ -351,4 +352,60 @@ int compute_next_interval_sec(const UsageSnapshot *cur, const UsageSnapshot *pre
     if (interval < min_poll) interval = min_poll;
     if (interval > max_poll) interval = max_poll;
     return interval;
+}
+
+static bool entry_matches_tray_track(const QuotaEntry *e, const char *track) {
+    if (!track || track[0] == '\0' || _stricmp(track, "weekly") == 0) {
+        return e->is_weekly;
+    }
+    if (_stricmp(track, "five_hour") == 0 || _stricmp(track, "5h") == 0) {
+        return !e->is_weekly;
+    }
+    if (_stricmp(track, "all") == 0) {
+        return true;
+    }
+    char combined[140];
+    snprintf(combined, sizeof(combined), "%s %s", e->model, e->limit_type);
+    return contains_icase(combined, track);
+}
+
+bool compute_tray_delta(const UsageSnapshot *snap, const AppConfig *cfg,
+                        int *out_delta, bool *out_found) {
+    if (out_delta) *out_delta = 0;
+    if (out_found) *out_found = false;
+    if (!snap || !snap->valid) return false;
+
+    const char *track = (cfg && cfg->tray_track[0]) ? cfg->tray_track : "weekly";
+    bool found = false;
+    double min_delta = 0.0;
+
+    for (int i = 0; i < snap->count; i++) {
+        const QuotaEntry *e = &snap->entries[i];
+        if (e->reset_utc == 0) continue; /* skip unstarted windows */
+        if (!entry_matches_tray_track(e, track)) continue;
+
+        double delta = 0.0;
+        if (e->is_weekly) {
+            delta = e->delta_pct;
+        } else {
+            double rem_sec = difftime(e->reset_utc, snap->fetched_utc);
+            if (rem_sec < 0.0) rem_sec = 0.0;
+            if (rem_sec > (double)DEFAULT_FIVE_HOUR_WINDOW_SEC) {
+                rem_sec = (double)DEFAULT_FIVE_HOUR_WINDOW_SEC;
+            }
+            double baseline = (rem_sec / (double)DEFAULT_FIVE_HOUR_WINDOW_SEC) * 100.0;
+            delta = (double)e->remaining_pct - baseline;
+        }
+
+        if (!found || delta < min_delta) {
+            min_delta = delta;
+            found = true;
+        }
+    }
+
+    if (out_found) *out_found = found;
+    if (found && out_delta) {
+        *out_delta = (int)llround(min_delta);
+    }
+    return true;
 }

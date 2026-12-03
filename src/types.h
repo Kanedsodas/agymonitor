@@ -15,6 +15,12 @@
 #define DEFAULT_AGY_TIMEOUT_MS 20000    /* 20 seconds */
 #define DEFAULT_SNOOZE_1_SEC 3600       /* 1 hour */
 #define DEFAULT_SNOOZE_2_SEC (4 * 3600) /* 4 hours */
+#define DEFAULT_FIVE_HOUR_WINDOW_SEC (5 * 3600)
+
+typedef enum {
+    TRAY_MODE_CIRCLE = 0,
+    TRAY_MODE_DELTA = 1
+} TrayIconMode;
 
 typedef struct {
     int min_poll_sec;
@@ -25,6 +31,14 @@ typedef struct {
     int snooze_1_sec;
     int snooze_2_sec;
     int weekly_window_sec;
+
+    TrayIconMode tray_icon_mode;
+    char tray_track[32];
+    bool tray_bg_transparent;
+    COLORREF tray_bg_color;
+    COLORREF tray_color_ok;
+    COLORREF tray_color_warn;
+    COLORREF tray_color_err;
 } AppConfig;
 
 typedef enum {

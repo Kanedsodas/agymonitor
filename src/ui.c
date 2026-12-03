@@ -1,12 +1,14 @@
 #include "ui.h"
 #include "startup.h"
 #include "logger.h"
+#include "usage.h"
 #include <shellapi.h>
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
 
 static HICON g_icons[3] = {NULL, NULL, NULL};
+static HICON g_dynamic_icon = NULL;
 static HWND g_popup = NULL;
 static HFONT g_font_title = NULL;
 static HFONT g_font_body = NULL;
@@ -79,6 +81,231 @@ static HICON create_status_icon(COLORREF fill_rgb) {
     return icon;
 }
 
+static const unsigned char *get_glyph_4x7(wchar_t ch) {
+    /* 4-bit wide x 7-row bitmap font for razor-sharp 16x16 tray icons */
+    static const unsigned char g_0[7] = {0x6, 0x9, 0x9, 0x9, 0x9, 0x9, 0x6};
+    static const unsigned char g_1[7] = {0x2, 0x6, 0x2, 0x2, 0x2, 0x2, 0x7};
+    static const unsigned char g_2[7] = {0x6, 0x9, 0x1, 0x2, 0x4, 0x8, 0xF};
+    static const unsigned char g_3[7] = {0xE, 0x1, 0x1, 0x6, 0x1, 0x1, 0xE};
+    static const unsigned char g_4[7] = {0x9, 0x9, 0x9, 0xF, 0x1, 0x1, 0x1};
+    static const unsigned char g_5[7] = {0xF, 0x8, 0x8, 0xE, 0x1, 0x1, 0xE};
+    static const unsigned char g_6[7] = {0x6, 0x8, 0x8, 0xE, 0x9, 0x9, 0x6};
+    static const unsigned char g_7[7] = {0xF, 0x1, 0x2, 0x2, 0x4, 0x4, 0x4};
+    static const unsigned char g_8[7] = {0x6, 0x9, 0x9, 0x6, 0x9, 0x9, 0x6};
+    static const unsigned char g_9[7] = {0x6, 0x9, 0x9, 0x7, 0x1, 0x1, 0x6};
+    static const unsigned char g_plus[7]  = {0x0, 0x2, 0x2, 0xF, 0x2, 0x2, 0x0};
+    static const unsigned char g_minus[7] = {0x0, 0x0, 0x0, 0xF, 0x0, 0x0, 0x0};
+    static const unsigned char g_dot[7]   = {0x0, 0x0, 0x0, 0x0, 0x0, 0x6, 0x6};
+    static const unsigned char g_E[7]     = {0xF, 0x8, 0x8, 0xE, 0x8, 0x8, 0xF};
+    static const unsigned char g_R[7]     = {0xE, 0x9, 0x9, 0xE, 0xC, 0xA, 0x9};
+
+    switch (ch) {
+        case L'0': return g_0;
+        case L'1': return g_1;
+        case L'2': return g_2;
+        case L'3': return g_3;
+        case L'4': return g_4;
+        case L'5': return g_5;
+        case L'6': return g_6;
+        case L'7': return g_7;
+        case L'8': return g_8;
+        case L'9': return g_9;
+        case L'+': return g_plus;
+        case L'-': return g_minus;
+        case L'.': return g_dot;
+        case L'E': return g_E;
+        case L'R': return g_R;
+        default: return NULL;
+    }
+}
+
+static HICON create_text_icon(const wchar_t *text, COLORREF text_rgb,
+                              bool bg_transparent, COLORREF bg_rgb) {
+    int size = GetSystemMetrics(SM_CXSMICON);
+    if (size < 16) size = 16;
+    if (size > 64) size = 64;
+
+    BITMAPV5HEADER bi = {0};
+    bi.bV5Size = sizeof(bi);
+    bi.bV5Width = size;
+    bi.bV5Height = -size;
+    bi.bV5Planes = 1;
+    bi.bV5BitCount = 32;
+    bi.bV5Compression = BI_BITFIELDS;
+    bi.bV5RedMask = 0x00FF0000;
+    bi.bV5GreenMask = 0x0000FF00;
+    bi.bV5BlueMask = 0x000000FF;
+    bi.bV5AlphaMask = 0xFF000000;
+
+    HDC screen_dc = GetDC(NULL);
+    DWORD *out_px = NULL;
+    HBITMAP hbm_out = CreateDIBSection(screen_dc, (BITMAPINFO *)&bi, DIB_RGB_COLORS,
+                                       (void **)&out_px, NULL, 0);
+    if (!hbm_out || !out_px) {
+        ReleaseDC(NULL, screen_dc);
+        return NULL;
+    }
+
+    BYTE tr = GetRValue(text_rgb), tg = GetGValue(text_rgb), tb = GetBValue(text_rgb);
+    BYTE br = GetRValue(bg_rgb), bg = GetGValue(bg_rgb), bb = GetBValue(bg_rgb);
+    DWORD fg_argb = (0xFFu << 24) | ((DWORD)tr << 16) | ((DWORD)tg << 8) | (DWORD)tb;
+    DWORD bg_argb = (0xFFu << 24) | ((DWORD)br << 16) | ((DWORD)bg << 8) | (DWORD)bb;
+
+    /* Fill background */
+    for (int y = 0; y < size; y++) {
+        for (int x = 0; x < size; x++) {
+            if (bg_transparent) {
+                out_px[y * size + x] = 0;
+            } else if ((x == 0 || x == size - 1) && (y == 0 || y == size - 1)) {
+                out_px[y * size + x] = 0; /* 1px rounded corners */
+            } else {
+                out_px[y * size + x] = bg_argb;
+            }
+        }
+    }
+
+    size_t len = wcslen(text);
+    if (size <= 24 && len > 0 && len <= 4) {
+        /* Crisp pixel-aligned 4x7 bitmap font for 16x16 / 20x20 / 24x24 trays */
+        int char_w = (len == 4) ? 3 : 4;
+        int gap = 1;
+        int total_w = (int)len * char_w + ((int)len - 1) * gap;
+        int start_x = (size - total_w) / 2;
+        int start_y = (size - 7) / 2;
+
+        for (size_t i = 0; i < len; i++) {
+            const unsigned char *glyph = get_glyph_4x7(text[i]);
+            if (!glyph) continue;
+            int gx = start_x + (int)i * (char_w + gap);
+            for (int row = 0; row < 7; row++) {
+                unsigned char bits = glyph[row];
+                for (int col = 0; col < char_w; col++) {
+                    int bit_idx = (char_w == 3) ? (2 - col) : (3 - col);
+                    if (bits & (1 << bit_idx)) {
+                        int px = gx + col;
+                        int py = start_y + row;
+                        if (px >= 0 && px < size && py >= 0 && py < size) {
+                            out_px[py * size + px] = fg_argb;
+                        }
+                    }
+                }
+            }
+        }
+        ReleaseDC(NULL, screen_dc);
+    } else {
+        /* High-DPI (>= 25px) anti-aliased Segoe UI */
+        HDC mem_dc = CreateCompatibleDC(screen_dc);
+        DWORD *text_px = NULL;
+        HBITMAP hbm_text = CreateDIBSection(screen_dc, (BITMAPINFO *)&bi, DIB_RGB_COLORS,
+                                            (void **)&text_px, NULL, 0);
+        ReleaseDC(NULL, screen_dc);
+
+        if (mem_dc && hbm_text && text_px) {
+            memset(text_px, 0, (size_t)size * size * sizeof(DWORD));
+            HGDIOBJ old_bm = SelectObject(mem_dc, hbm_text);
+            int font_h = (len <= 2) ? -(size * 5 / 8) : (len == 3 ? -(size / 2) : -(size * 2 / 5));
+            HFONT font = CreateFontW(font_h, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+                                     DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                     ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+            HGDIOBJ old_font = SelectObject(mem_dc, font);
+            SetBkMode(mem_dc, TRANSPARENT);
+            SetTextColor(mem_dc, RGB(255, 255, 255));
+            RECT rc = {0, 0, size, size};
+            DrawTextW(mem_dc, text, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            GdiFlush();
+            SelectObject(mem_dc, old_font);
+            SelectObject(mem_dc, old_bm);
+            DeleteObject(font);
+
+            for (int y = 0; y < size; y++) {
+                for (int x = 0; x < size; x++) {
+                    if (!bg_transparent && (x == 0 || x == size - 1) && (y == 0 || y == size - 1)) {
+                        continue;
+                    }
+                    DWORD p = text_px[y * size + x];
+                    BYTE cov = (BYTE)((p >> 16) & 0xFF);
+                    BYTE pg = (BYTE)((p >> 8) & 0xFF);
+                    BYTE pb = (BYTE)(p & 0xFF);
+                    if (pg > cov) cov = pg;
+                    if (pb > cov) cov = pb;
+                    if (cov == 0) continue;
+
+                    if (bg_transparent) {
+                        BYTE r = (BYTE)((tr * cov) / 255);
+                        BYTE g = (BYTE)((tg * cov) / 255);
+                        BYTE b = (BYTE)((tb * cov) / 255);
+                        out_px[y * size + x] = ((DWORD)cov << 24) | ((DWORD)r << 16) | ((DWORD)g << 8) | (DWORD)b;
+                    } else {
+                        BYTE r = (BYTE)((tr * cov + br * (255 - cov)) / 255);
+                        BYTE g = (BYTE)((tg * cov + bg * (255 - cov)) / 255);
+                        BYTE b = (BYTE)((tb * cov + bb * (255 - cov)) / 255);
+                        out_px[y * size + x] = (0xFFu << 24) | ((DWORD)r << 16) | ((DWORD)g << 8) | (DWORD)b;
+                    }
+                }
+            }
+        }
+        if (hbm_text) DeleteObject(hbm_text);
+        if (mem_dc) DeleteDC(mem_dc);
+    }
+
+    HBITMAP hbm_mask = CreateBitmap(size, size, 1, 1, NULL);
+    ICONINFO ii = {0};
+    ii.fIcon = TRUE;
+    ii.hbmMask = hbm_mask;
+    ii.hbmColor = hbm_out;
+    HICON icon = CreateIconIndirect(&ii);
+
+    DeleteObject(hbm_out);
+    DeleteObject(hbm_mask);
+    return icon;
+}
+
+static HICON get_active_tray_icon(const AppState *state) {
+    if (state->cfg.tray_icon_mode != TRAY_MODE_DELTA) {
+        return g_icons[state->icon_state];
+    }
+
+    wchar_t label[16] = L"...";
+    COLORREF col = RGB(161, 161, 170);
+
+    if (!state->current.valid) {
+        if (state->current.error_msg[0] != '\0') {
+            wcsncpy(label, L"ERR", ARRAYSIZE(label) - 1);
+            col = state->cfg.tray_color_err;
+        }
+    } else {
+        int delta = 0;
+        bool found = false;
+        compute_tray_delta(&state->current, &state->cfg, &delta, &found);
+        if (!found) {
+            wcsncpy(label, L"--", ARRAYSIZE(label) - 1);
+            col = state->cfg.tray_color_ok;
+        } else if (delta >= 100) {
+            wcsncpy(label, L"100", ARRAYSIZE(label) - 1);
+            col = state->cfg.tray_color_ok;
+        } else if (delta > 0) {
+            _snwprintf(label, ARRAYSIZE(label), L"+%d", delta);
+            col = state->cfg.tray_color_ok;
+        } else if (delta == 0) {
+            wcsncpy(label, L"0", ARRAYSIZE(label) - 1);
+            col = state->cfg.tray_color_ok;
+        } else {
+            _snwprintf(label, ARRAYSIZE(label), L"%d", delta);
+            col = state->cfg.tray_color_warn;
+        }
+    }
+    label[ARRAYSIZE(label) - 1] = L'\0';
+
+    HICON next = create_text_icon(label, col, state->cfg.tray_bg_transparent,
+                                  state->cfg.tray_bg_color);
+    if (next) {
+        if (g_dynamic_icon) DestroyIcon(g_dynamic_icon);
+        g_dynamic_icon = next;
+        return g_dynamic_icon;
+    }
+    return g_icons[state->icon_state];
+}
+
 static void format_countdown(time_t target_utc, time_t now_utc, char *buf, size_t sz) {
     double diff = difftime(target_utc, now_utc);
     if (diff <= 0) {
@@ -105,7 +332,7 @@ static void add_tray_icon(HWND hwnd, const AppState *state) {
     nid.uID = 1;
     nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     nid.uCallbackMessage = WM_TRAYICON;
-    nid.hIcon = g_icons[state->icon_state];
+    nid.hIcon = get_active_tray_icon(state);
     wcsncpy(nid.szTip, L"Agy Quota Monitor", ARRAYSIZE(nid.szTip) - 1);
     Shell_NotifyIconW(NIM_ADD, &nid);
 }
@@ -406,6 +633,10 @@ void ui_cleanup(HWND main_hwnd) {
     for (int i = 0; i < 3; i++) {
         if (g_icons[i]) DestroyIcon(g_icons[i]);
     }
+    if (g_dynamic_icon) {
+        DestroyIcon(g_dynamic_icon);
+        g_dynamic_icon = NULL;
+    }
     if (g_font_title) DeleteObject(g_font_title);
     if (g_font_bold) DeleteObject(g_font_bold);
     if (g_font_body) DeleteObject(g_font_body);
@@ -424,7 +655,7 @@ void ui_update_tray(HWND main_hwnd, const AppState *state) {
     nid.hWnd = main_hwnd;
     nid.uID = 1;
     nid.uFlags = NIF_ICON | NIF_TIP;
-    nid.hIcon = g_icons[state->icon_state];
+    nid.hIcon = get_active_tray_icon(state);
 
     char tip_utf8[128] = "Agy Quota Monitor";
     if (!state->current.valid) {
@@ -460,6 +691,8 @@ void ui_show_context_menu(HWND main_hwnd, const AppState *state) {
     AppendMenuW(menu, MF_STRING, ID_MENU_CHECK_NOW, L"Check Now");
     AppendMenuW(menu, MF_STRING, ID_MENU_OPEN_LOGS, L"Open Logs Folder");
     AppendMenuW(menu, MF_STRING, ID_MENU_OPEN_CONFIG, L"Open Config (INI)");
+    AppendMenuW(menu, MF_STRING | (state->cfg.tray_icon_mode == TRAY_MODE_DELTA ? MF_CHECKED : 0),
+                ID_MENU_TOGGLE_ICON_MODE, L"Delta Text Tray Icon");
     AppendMenuW(menu, MF_STRING | (is_startup_enabled() ? MF_CHECKED : 0),
                 ID_MENU_STARTUP, L"Start with Windows");
     AppendMenuW(menu, MF_STRING | (state->snooze_count > 0 ? 0 : MF_GRAYED),
