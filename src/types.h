@@ -33,6 +33,7 @@ typedef struct {
     int weekly_window_sec;
 
     TrayIconMode tray_icon_mode;
+    bool tray_show_sign;
     char tray_track[32];
     bool tray_bg_transparent;
     COLORREF tray_bg_color;

@@ -46,6 +46,7 @@ void config_set_defaults(AppConfig *cfg) {
     cfg->weekly_window_sec = DEFAULT_WEEKLY_WINDOW_SEC;
 
     cfg->tray_icon_mode = TRAY_MODE_CIRCLE;
+    cfg->tray_show_sign = true;
     snprintf(cfg->tray_track, sizeof(cfg->tray_track), "weekly");
     cfg->tray_bg_transparent = false;
     cfg->tray_bg_color = RGB(24, 24, 27);   /* #18181B */
@@ -75,6 +76,8 @@ static void write_default_ini(const wchar_t *ini_path, const AppConfig *cfg) {
             "[tray]\n"
             "; icon_mode: circle | delta\n"
             "icon_mode=circle\n"
+            "; show_sign: 1 to show +/- on delta, 0 to omit sign for larger digits\n"
+            "show_sign=1\n"
             "; track: weekly | five_hour | all | or filter text (e.g. gemini weekly)\n"
             "track=weekly\n"
             "; bg_color: #RRGGBB or transparent\n"
@@ -93,6 +96,46 @@ static void write_default_ini(const wchar_t *ini_path, const AppConfig *cfg) {
     fclose(f);
 }
 
+static void ensure_ini_key_w(const wchar_t *ini_path, const wchar_t *section,
+                             const wchar_t *key, const wchar_t *default_val) {
+    wchar_t buf[64];
+    GetPrivateProfileStringW(section, key, L"__MISSING__", buf, ARRAYSIZE(buf), ini_path);
+    if (wcscmp(buf, L"__MISSING__") == 0) {
+        WritePrivateProfileStringW(section, key, default_val, ini_path);
+    }
+}
+
+static void ensure_all_ini_keys(const wchar_t *ini_path, const AppConfig *def) {
+    wchar_t num[32];
+    _snwprintf(num, ARRAYSIZE(num), L"%d", def->min_poll_sec);
+    ensure_ini_key_w(ini_path, L"polling", L"min_poll_sec", num);
+    _snwprintf(num, ARRAYSIZE(num), L"%d", def->max_poll_sec);
+    ensure_ini_key_w(ini_path, L"polling", L"max_poll_sec", num);
+    _snwprintf(num, ARRAYSIZE(num), L"%d", def->away_min_poll_sec);
+    ensure_ini_key_w(ini_path, L"polling", L"away_min_poll_sec", num);
+    _snwprintf(num, ARRAYSIZE(num), L"%d", def->agy_timeout_ms);
+    ensure_ini_key_w(ini_path, L"polling", L"agy_timeout_ms", num);
+
+    _snwprintf(num, ARRAYSIZE(num), L"%d", def->idle_away_sec);
+    ensure_ini_key_w(ini_path, L"presence", L"idle_away_sec", num);
+
+    _snwprintf(num, ARRAYSIZE(num), L"%d", def->snooze_1_sec);
+    ensure_ini_key_w(ini_path, L"snooze", L"snooze_1_sec", num);
+    _snwprintf(num, ARRAYSIZE(num), L"%d", def->snooze_2_sec);
+    ensure_ini_key_w(ini_path, L"snooze", L"snooze_2_sec", num);
+
+    _snwprintf(num, ARRAYSIZE(num), L"%d", def->weekly_window_sec);
+    ensure_ini_key_w(ini_path, L"quota", L"weekly_window_sec", num);
+
+    ensure_ini_key_w(ini_path, L"tray", L"icon_mode", L"circle");
+    ensure_ini_key_w(ini_path, L"tray", L"show_sign", L"1");
+    ensure_ini_key_w(ini_path, L"tray", L"track", L"weekly");
+    ensure_ini_key_w(ini_path, L"tray", L"bg_color", L"#18181B");
+    ensure_ini_key_w(ini_path, L"tray", L"color_ok", L"#22C55E");
+    ensure_ini_key_w(ini_path, L"tray", L"color_warn", L"#F59E0B");
+    ensure_ini_key_w(ini_path, L"tray", L"color_err", L"#EF4444");
+}
+
 void config_load_or_create(const wchar_t *exe_dir, AppConfig *cfg) {
     config_set_defaults(cfg);
 
@@ -104,6 +147,8 @@ void config_load_or_create(const wchar_t *exe_dir, AppConfig *cfg) {
         write_default_ini(ini_path, cfg);
         return;
     }
+
+    ensure_all_ini_keys(ini_path, cfg);
 
     cfg->min_poll_sec = clamp_int(
         (int)GetPrivateProfileIntW(L"polling", L"min_poll_sec", DEFAULT_MIN_POLL_SEC, ini_path),
@@ -141,6 +186,8 @@ void config_load_or_create(const wchar_t *exe_dir, AppConfig *cfg) {
     } else {
         cfg->tray_icon_mode = TRAY_MODE_CIRCLE;
     }
+
+    cfg->tray_show_sign = (GetPrivateProfileIntW(L"tray", L"show_sign", 1, ini_path) != 0);
 
     GetPrivateProfileStringW(L"tray", L"track", L"weekly", wbuf, ARRAYSIZE(wbuf), ini_path);
     trim_w(wbuf);

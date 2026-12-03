@@ -119,6 +119,38 @@ static const unsigned char *get_glyph_4x7(wchar_t ch) {
     }
 }
 
+static const unsigned char *get_glyph_6x11(wchar_t ch) {
+    /* 6-bit wide x 11-row chunky bitmap font for 1-2 char 16x16 tray icons */
+    static const unsigned char g_0[11] = {0x1E, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x1E};
+    static const unsigned char g_1[11] = {0x0C, 0x1C, 0x3C, 0x0C, 0x0C, 0x0C, 0x0C, 0x0C, 0x0C, 0x3F, 0x3F};
+    static const unsigned char g_2[11] = {0x1E, 0x33, 0x33, 0x03, 0x06, 0x0C, 0x18, 0x30, 0x30, 0x3F, 0x3F};
+    static const unsigned char g_3[11] = {0x3E, 0x3E, 0x03, 0x03, 0x1E, 0x1E, 0x03, 0x03, 0x03, 0x3E, 0x3E};
+    static const unsigned char g_4[11] = {0x33, 0x33, 0x33, 0x33, 0x3F, 0x3F, 0x03, 0x03, 0x03, 0x03, 0x03};
+    static const unsigned char g_5[11] = {0x3F, 0x3F, 0x30, 0x30, 0x3E, 0x3E, 0x03, 0x03, 0x03, 0x3E, 0x3E};
+    static const unsigned char g_6[11] = {0x1E, 0x30, 0x30, 0x30, 0x3E, 0x3E, 0x33, 0x33, 0x33, 0x33, 0x1E};
+    static const unsigned char g_7[11] = {0x3F, 0x3F, 0x03, 0x03, 0x06, 0x06, 0x0C, 0x0C, 0x18, 0x18, 0x18};
+    static const unsigned char g_8[11] = {0x1E, 0x33, 0x33, 0x33, 0x1E, 0x1E, 0x33, 0x33, 0x33, 0x33, 0x1E};
+    static const unsigned char g_9[11] = {0x1E, 0x33, 0x33, 0x33, 0x33, 0x1F, 0x1F, 0x03, 0x03, 0x03, 0x1E};
+    static const unsigned char g_plus[11]  = {0x00, 0x00, 0x0C, 0x0C, 0x3F, 0x3F, 0x0C, 0x0C, 0x00, 0x00, 0x00};
+    static const unsigned char g_minus[11] = {0x00, 0x00, 0x00, 0x00, 0x3F, 0x3F, 0x00, 0x00, 0x00, 0x00, 0x00};
+
+    switch (ch) {
+        case L'0': return g_0;
+        case L'1': return g_1;
+        case L'2': return g_2;
+        case L'3': return g_3;
+        case L'4': return g_4;
+        case L'5': return g_5;
+        case L'6': return g_6;
+        case L'7': return g_7;
+        case L'8': return g_8;
+        case L'9': return g_9;
+        case L'+': return g_plus;
+        case L'-': return g_minus;
+        default: return NULL;
+    }
+}
+
 static HICON create_text_icon(const wchar_t *text, COLORREF text_rgb,
                               bool bg_transparent, COLORREF bg_rgb) {
     int size = GetSystemMetrics(SM_CXSMICON);
@@ -165,7 +197,34 @@ static HICON create_text_icon(const wchar_t *text, COLORREF text_rgb,
     }
 
     size_t len = wcslen(text);
-    if (size <= 24 && len > 0 && len <= 4) {
+    if (size <= 24 && len > 0 && len <= 2 &&
+        get_glyph_6x11(text[0]) != NULL &&
+        (len == 1 || get_glyph_6x11(text[1]) != NULL)) {
+        /* Extra chunky 6x11 bitmap font for 1-2 char tray icons */
+        int char_w = 6;
+        int gap = 2;
+        int total_w = (int)len * char_w + ((int)len - 1) * gap;
+        int start_x = (size - total_w) / 2;
+        int start_y = (size - 11) / 2;
+
+        for (size_t i = 0; i < len; i++) {
+            const unsigned char *glyph = get_glyph_6x11(text[i]);
+            int gx = start_x + (int)i * (char_w + gap);
+            for (int row = 0; row < 11; row++) {
+                unsigned char bits = glyph[row];
+                for (int col = 0; col < char_w; col++) {
+                    if (bits & (1 << (5 - col))) {
+                        int px = gx + col;
+                        int py = start_y + row;
+                        if (px >= 0 && px < size && py >= 0 && py < size) {
+                            out_px[py * size + px] = fg_argb;
+                        }
+                    }
+                }
+            }
+        }
+        ReleaseDC(NULL, screen_dc);
+    } else if (size <= 24 && len > 0 && len <= 4) {
         /* Crisp pixel-aligned 4x7 bitmap font for 16x16 / 20x20 / 24x24 trays */
         int char_w = (len == 4) ? 3 : 4;
         int gap = 1;
@@ -280,6 +339,10 @@ static HICON get_active_tray_icon(const AppState *state) {
         if (!found) {
             wcsncpy(label, L"--", ARRAYSIZE(label) - 1);
             col = state->cfg.tray_color_ok;
+        } else if (!state->cfg.tray_show_sign) {
+            int abs_d = (delta < 0) ? -delta : delta;
+            _snwprintf(label, ARRAYSIZE(label), L"%d", abs_d);
+            col = (delta < 0) ? state->cfg.tray_color_warn : state->cfg.tray_color_ok;
         } else if (delta >= 100) {
             wcsncpy(label, L"100", ARRAYSIZE(label) - 1);
             col = state->cfg.tray_color_ok;
