@@ -16,6 +16,7 @@
 #define DEFAULT_SNOOZE_1_SEC 3600       /* 1 hour */
 #define DEFAULT_SNOOZE_2_SEC (4 * 3600) /* 4 hours */
 #define DEFAULT_FIVE_HOUR_WINDOW_SEC (5 * 3600)
+#define DEFAULT_CHANGE_WINDOW_SEC 3600 /* 1 hour */
 #define DEFAULT_STARTUP_POPUP_SEC 4
 
 typedef enum {
@@ -32,6 +33,7 @@ typedef struct {
     int snooze_1_sec;
     int snooze_2_sec;
     int weekly_window_sec;
+    int change_window_sec;
 
     TrayIconMode tray_icon_mode;
     bool tray_show_sign;
@@ -85,6 +87,10 @@ typedef struct {
     UsageSnapshot current;
     UsageSnapshot previous;
     bool has_previous;
+
+    bool has_change[MAX_QUOTAS];
+    int change_pct[MAX_QUOTAS];
+    int change_sec[MAX_QUOTAS];
 
     int next_interval_sec;
     time_t next_check_utc;

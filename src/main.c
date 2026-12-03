@@ -130,6 +130,13 @@ static void handle_check_done(HWND hwnd, UsageSnapshot *snap) {
         g_app.pending_error_popup = false;
         log_usage_snapshot(g_app.exe_dir, &g_app.current);
 
+        for (int i = 0; i < g_app.current.count; i++) {
+            g_app.has_change[i] = logger_get_quota_change(
+                g_app.exe_dir, &g_app.current.entries[i],
+                g_app.current.fetched_utc, g_app.cfg.change_window_sec,
+                &g_app.change_pct[i], &g_app.change_sec[i]);
+        }
+
         bool any_below = false;
         for (int i = 0; i < g_app.current.count; i++) {
             if (g_app.current.entries[i].is_weekly && g_app.current.entries[i].below_baseline) {

@@ -44,6 +44,7 @@ void config_set_defaults(AppConfig *cfg) {
     cfg->snooze_1_sec = DEFAULT_SNOOZE_1_SEC;
     cfg->snooze_2_sec = DEFAULT_SNOOZE_2_SEC;
     cfg->weekly_window_sec = DEFAULT_WEEKLY_WINDOW_SEC;
+    cfg->change_window_sec = DEFAULT_CHANGE_WINDOW_SEC;
 
     cfg->tray_icon_mode = TRAY_MODE_CIRCLE;
     cfg->tray_show_sign = true;
@@ -92,7 +93,9 @@ static void write_ini_with_comments(const wchar_t *ini_path, const AppConfig *cf
             "snooze_2_sec=%d\n\n"
             "[quota]\n"
             "; Weekly quota window length in seconds (3600-2678400, default: 604800 = 7d)\n"
-            "weekly_window_sec=%d\n\n"
+            "weekly_window_sec=%d\n"
+            "; Lookback window in seconds for change indicator in status popup (60-604800, default: 3600 = 1h)\n"
+            "change_window_sec=%d\n\n"
             "[tray]\n"
             "; Icon style: circle (colored dot) | delta (numeric delta vs baseline)\n"
             "icon_mode=%s\n"
@@ -116,6 +119,7 @@ static void write_ini_with_comments(const wchar_t *ini_path, const AppConfig *cf
             cfg->snooze_1_sec,
             cfg->snooze_2_sec,
             cfg->weekly_window_sec,
+            cfg->change_window_sec,
             (cfg->tray_icon_mode == TRAY_MODE_DELTA) ? "delta" : "circle",
             cfg->tray_show_sign ? 1 : 0,
             cfg->tray_track,
@@ -142,6 +146,7 @@ static bool any_ini_key_missing(const wchar_t *ini_path) {
            has_missing_ini_key(ini_path, L"snooze", L"snooze_1_sec") ||
            has_missing_ini_key(ini_path, L"snooze", L"snooze_2_sec") ||
            has_missing_ini_key(ini_path, L"quota", L"weekly_window_sec") ||
+           has_missing_ini_key(ini_path, L"quota", L"change_window_sec") ||
            has_missing_ini_key(ini_path, L"tray", L"icon_mode") ||
            has_missing_ini_key(ini_path, L"tray", L"show_sign") ||
            has_missing_ini_key(ini_path, L"tray", L"track") ||
@@ -193,6 +198,9 @@ void config_load_or_create(const wchar_t *exe_dir, AppConfig *cfg) {
     cfg->weekly_window_sec = clamp_int(
         (int)GetPrivateProfileIntW(L"quota", L"weekly_window_sec", DEFAULT_WEEKLY_WINDOW_SEC, ini_path),
         3600, 31 * 86400);
+    cfg->change_window_sec = clamp_int(
+        (int)GetPrivateProfileIntW(L"quota", L"change_window_sec", DEFAULT_CHANGE_WINDOW_SEC, ini_path),
+        60, 7 * 86400);
 
     wchar_t wbuf[64];
     GetPrivateProfileStringW(L"tray", L"icon_mode", L"circle", wbuf, ARRAYSIZE(wbuf), ini_path);

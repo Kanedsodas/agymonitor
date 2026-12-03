@@ -502,13 +502,36 @@ static void draw_popup_contents(HDC hdc, const RECT *rc, const AppState *state) 
 
             SelectObject(hdc, g_font_bold);
             SetTextColor(hdc, RGB(244, 244, 245));
-            RECT r_l1 = {card.left + 10, card.top + 6, card.right - 70, card.top + 24};
+            RECT r_l1 = {card.left + 10, card.top + 6, card.right - 130, card.top + 24};
             DrawTextW(hdc, wline1, -1, &r_l1, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
 
+            if (state->has_change[i]) {
+                int sec = state->change_sec[i];
+                char span[16];
+                if (sec >= 86400) {
+                    snprintf(span, sizeof(span), "%dd", sec / 86400);
+                } else if (sec >= 3600) {
+                    snprintf(span, sizeof(span), "%dh", sec / 3600);
+                } else {
+                    int m = sec / 60;
+                    if (m < 1) m = 1;
+                    snprintf(span, sizeof(span), "%dm", m);
+                }
+                char chg[32];
+                snprintf(chg, sizeof(chg), "%+d%%/%s", state->change_pct[i], span);
+                wchar_t wchg[32];
+                MultiByteToWideChar(CP_UTF8, 0, chg, -1, wchg, ARRAYSIZE(wchg));
+                SelectObject(hdc, g_font_small);
+                SetTextColor(hdc, (state->change_pct[i] < 0) ? RGB(251, 191, 36) : RGB(161, 161, 170));
+                RECT r_chg = {card.right - 128, card.top + 7, card.right - 56, card.top + 24};
+                DrawTextW(hdc, wchg, -1, &r_chg, DT_RIGHT | DT_SINGLELINE);
+            }
+
+            SelectObject(hdc, g_font_bold);
             wchar_t wpct[16];
             _snwprintf(wpct, ARRAYSIZE(wpct), L"%d%%", e->remaining_pct);
             SetTextColor(hdc, e->below_baseline ? RGB(251, 191, 36) : RGB(74, 222, 128));
-            RECT r_pct = {card.right - 65, card.top + 6, card.right - 10, card.top + 24};
+            RECT r_pct = {card.right - 54, card.top + 6, card.right - 10, card.top + 24};
             DrawTextW(hdc, wpct, -1, &r_pct, DT_RIGHT | DT_SINGLELINE);
 
             /* Progress bar */
@@ -879,7 +902,7 @@ void ui_show_popup(HINSTANCE hInst, HWND main_hwnd, AppState *state, bool activa
     g_state = state;
     g_main_hwnd = main_hwnd;
 
-    const int width = 382;
+    const int width = 406;
     int height = calc_popup_height(state);
 
     RECT wa;
