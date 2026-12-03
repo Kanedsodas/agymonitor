@@ -141,6 +141,7 @@ static void handle_check_done(HWND hwnd, UsageSnapshot *snap) {
 
         if (has_unsnoozed_alert(&g_app, now_utc)) {
             g_app.show_launch_popup = false;
+            g_app.launch_popup_close_utc = 0;
             KillTimer(hwnd, TIMER_AUTO_HIDE);
             if (present) {
                 g_app.pending_alert_popup = false;
@@ -153,9 +154,9 @@ static void handle_check_done(HWND hwnd, UsageSnapshot *snap) {
             if (g_app.show_launch_popup) {
                 g_app.show_launch_popup = false;
                 if (g_app.cfg.startup_popup_sec > 0 && present) {
+                    g_app.launch_popup_close_utc = time(NULL) + g_app.cfg.startup_popup_sec;
                     ui_show_popup(g_hInst, hwnd, &g_app, false);
-                    SetTimer(hwnd, TIMER_AUTO_HIDE,
-                             (UINT)g_app.cfg.startup_popup_sec * 1000u, NULL);
+                    SetTimer(hwnd, TIMER_AUTO_HIDE, 1000, NULL);
                 }
             }
         }
@@ -179,6 +180,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         case WM_TRAYICON:
             if (lParam == WM_LBUTTONUP || lParam == WM_LBUTTONDBLCLK) {
                 KillTimer(hwnd, TIMER_AUTO_HIDE);
+                g_app.launch_popup_close_utc = 0;
                 if (ui_is_popup_visible()) {
                     ui_hide_popup();
                 } else {
@@ -191,7 +193,12 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 ui_show_context_menu(hwnd, &g_app);
                 return 0;
             } else if (wParam == TIMER_AUTO_HIDE) {
+                if (g_app.launch_popup_close_utc > 0 && time(NULL) < g_app.launch_popup_close_utc) {
+                    ui_refresh_popup(&g_app);
+                    return 0;
+                }
                 KillTimer(hwnd, TIMER_AUTO_HIDE);
+                g_app.launch_popup_close_utc = 0;
                 ui_hide_popup();
                 update_presence_timer(hwnd);
                 return 0;
@@ -217,7 +224,12 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 update_presence_timer(hwnd);
                 return 0;
             } else if (wParam == TIMER_AUTO_HIDE) {
+                if (g_app.launch_popup_close_utc > 0 && time(NULL) < g_app.launch_popup_close_utc) {
+                    ui_refresh_popup(&g_app);
+                    return 0;
+                }
                 KillTimer(hwnd, TIMER_AUTO_HIDE);
+                g_app.launch_popup_close_utc = 0;
                 ui_hide_popup();
                 update_presence_timer(hwnd);
                 return 0;
@@ -244,6 +256,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             switch (id) {
                 case ID_MENU_SHOW:
                     KillTimer(hwnd, TIMER_AUTO_HIDE);
+                    g_app.launch_popup_close_utc = 0;
                     config_load_or_create(g_app.exe_dir, &g_app.cfg);
                     ui_show_popup(g_hInst, hwnd, &g_app, true);
                     update_presence_timer(hwnd);

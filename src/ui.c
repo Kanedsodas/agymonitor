@@ -415,9 +415,13 @@ static void draw_popup_contents(HDC hdc, const RECT *rc, const AppState *state) 
     SelectObject(hdc, g_font_title);
     SetTextColor(hdc, RGB(244, 244, 245));
     RECT r_title = {pad, 12, w - 90, 36};
-    DrawTextW(hdc, L"Agy Quota Monitor", -1, &r_title, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    const wchar_t *title_text = (state->launch_popup_close_utc > 0)
+                                    ? L"Agy Monitor Started"
+                                    : L"Agy Quota Monitor";
+    DrawTextW(hdc, title_text, -1, &r_title, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
     /* Status pill */
+    wchar_t badge_buf[64];
     const wchar_t *badge = L"OK";
     COLORREF badge_col = RGB(34, 197, 94);
     if (state->icon_state == ICON_STATE_ERROR) {
@@ -426,6 +430,13 @@ static void draw_popup_contents(HDC hdc, const RECT *rc, const AppState *state) 
     } else if (state->icon_state == ICON_STATE_WARN) {
         badge = L"BELOW BASELINE";
         badge_col = RGB(245, 158, 11);
+    } else if (state->launch_popup_close_utc > 0) {
+        double rem = difftime(state->launch_popup_close_utc, time(NULL));
+        int sec_left = (rem > 0) ? (int)ceil(rem) : 0;
+        _snwprintf(badge_buf, ARRAYSIZE(badge_buf), L"RUNNING - closing in %ds", sec_left);
+        badge_buf[ARRAYSIZE(badge_buf) - 1] = L'\0';
+        badge = badge_buf;
+        badge_col = RGB(56, 189, 248); /* Sky blue accent */
     }
     SelectObject(hdc, g_font_small);
     SetTextColor(hdc, badge_col);
@@ -591,6 +602,7 @@ static LRESULT CALLBACK popup_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
         case WM_COMMAND: {
             int id = LOWORD(wParam);
             if (id == ID_BTN_CLOSE) {
+                if (g_state) g_state->launch_popup_close_utc = 0;
                 ui_hide_popup();
                 return 0;
             } else if (id == ID_BTN_CHECK_NOW || id == ID_BTN_SNOOZE_1H ||

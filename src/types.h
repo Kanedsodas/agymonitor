@@ -96,6 +96,7 @@ typedef struct {
     bool pending_alert_popup;
     bool pending_error_popup;
     bool show_launch_popup;
+    time_t launch_popup_close_utc;
     bool session_locked;
 
     IconState icon_state;
