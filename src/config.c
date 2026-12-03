@@ -55,36 +55,56 @@ void config_set_defaults(AppConfig *cfg) {
     cfg->tray_color_err = RGB(239, 68, 68); /* #EF4444 */
 }
 
-static void write_default_ini(const wchar_t *ini_path, const AppConfig *cfg) {
+static void write_ini_with_comments(const wchar_t *ini_path, const AppConfig *cfg) {
     FILE *f = _wfopen(ini_path, L"w");
     if (!f) return;
+
+    char bg_str[16];
+    if (cfg->tray_bg_transparent) {
+        snprintf(bg_str, sizeof(bg_str), "transparent");
+    } else {
+        snprintf(bg_str, sizeof(bg_str), "#%02X%02X%02X",
+                 GetRValue(cfg->tray_bg_color),
+                 GetGValue(cfg->tray_bg_color),
+                 GetBValue(cfg->tray_bg_color));
+    }
+
     fprintf(f,
             "; Agy Quota Monitor configuration\n"
             "; Edits are picked up automatically on the next check (or via Check Now).\n\n"
             "[polling]\n"
+            "; Fastest check interval in seconds (10-86400, default: 300 = 5m)\n"
             "min_poll_sec=%d\n"
+            "; Slowest check interval in seconds (min_poll_sec-86400, default: 1800 = 30m)\n"
             "max_poll_sec=%d\n"
+            "; Minimum check interval in seconds when idle/locked (default: 900 = 15m)\n"
             "away_min_poll_sec=%d\n"
+            "; Timeout for 'agy usage' command in milliseconds (1000-120000, default: 20000)\n"
             "agy_timeout_ms=%d\n\n"
             "[presence]\n"
+            "; Seconds without mouse/keyboard input before considered away (5-86400, default: 180 = 3m)\n"
             "idle_away_sec=%d\n\n"
             "[snooze]\n"
+            "; First snooze button duration in seconds (60-604800, default: 3600 = 1h)\n"
             "snooze_1_sec=%d\n"
+            "; Second snooze button duration in seconds (60-604800, default: 14400 = 4h)\n"
             "snooze_2_sec=%d\n\n"
             "[quota]\n"
+            "; Weekly quota window length in seconds (3600-2678400, default: 604800 = 7d)\n"
             "weekly_window_sec=%d\n\n"
             "[tray]\n"
-            "; icon_mode: circle | delta\n"
-            "icon_mode=circle\n"
-            "; show_sign: 1 to show +/- on delta, 0 to omit sign for larger digits\n"
-            "show_sign=1\n"
-            "; track: weekly | five_hour | all | or filter text (e.g. gemini weekly)\n"
-            "track=weekly\n"
-            "; bg_color: #RRGGBB or transparent\n"
-            "bg_color=#18181B\n"
-            "color_ok=#22C55E\n"
-            "color_warn=#F59E0B\n"
-            "color_err=#EF4444\n",
+            "; Icon style: circle (colored dot) | delta (numeric delta vs baseline)\n"
+            "icon_mode=%s\n"
+            "; Delta sign: 1 (show +/-) | 0 (omit sign for larger 2-digit numbers)\n"
+            "show_sign=%d\n"
+            "; Which quota(s) to show in delta mode: weekly | five_hour | all | or filter text (e.g. gemini weekly, claude)\n"
+            "track=%s\n"
+            "; Delta icon background: #RRGGBB hex | transparent\n"
+            "bg_color=%s\n"
+            "; Delta icon text colors (#RRGGBB hex)\n"
+            "color_ok=#%02X%02X%02X\n"
+            "color_warn=#%02X%02X%02X\n"
+            "color_err=#%02X%02X%02X\n",
             cfg->min_poll_sec,
             cfg->max_poll_sec,
             cfg->away_min_poll_sec,
@@ -92,48 +112,39 @@ static void write_default_ini(const wchar_t *ini_path, const AppConfig *cfg) {
             cfg->idle_away_sec,
             cfg->snooze_1_sec,
             cfg->snooze_2_sec,
-            cfg->weekly_window_sec);
+            cfg->weekly_window_sec,
+            (cfg->tray_icon_mode == TRAY_MODE_DELTA) ? "delta" : "circle",
+            cfg->tray_show_sign ? 1 : 0,
+            cfg->tray_track,
+            bg_str,
+            GetRValue(cfg->tray_color_ok), GetGValue(cfg->tray_color_ok), GetBValue(cfg->tray_color_ok),
+            GetRValue(cfg->tray_color_warn), GetGValue(cfg->tray_color_warn), GetBValue(cfg->tray_color_warn),
+            GetRValue(cfg->tray_color_err), GetGValue(cfg->tray_color_err), GetBValue(cfg->tray_color_err));
     fclose(f);
 }
 
-static void ensure_ini_key_w(const wchar_t *ini_path, const wchar_t *section,
-                             const wchar_t *key, const wchar_t *default_val) {
+static bool has_missing_ini_key(const wchar_t *ini_path, const wchar_t *section, const wchar_t *key) {
     wchar_t buf[64];
     GetPrivateProfileStringW(section, key, L"__MISSING__", buf, ARRAYSIZE(buf), ini_path);
-    if (wcscmp(buf, L"__MISSING__") == 0) {
-        WritePrivateProfileStringW(section, key, default_val, ini_path);
-    }
+    return wcscmp(buf, L"__MISSING__") == 0;
 }
 
-static void ensure_all_ini_keys(const wchar_t *ini_path, const AppConfig *def) {
-    wchar_t num[32];
-    _snwprintf(num, ARRAYSIZE(num), L"%d", def->min_poll_sec);
-    ensure_ini_key_w(ini_path, L"polling", L"min_poll_sec", num);
-    _snwprintf(num, ARRAYSIZE(num), L"%d", def->max_poll_sec);
-    ensure_ini_key_w(ini_path, L"polling", L"max_poll_sec", num);
-    _snwprintf(num, ARRAYSIZE(num), L"%d", def->away_min_poll_sec);
-    ensure_ini_key_w(ini_path, L"polling", L"away_min_poll_sec", num);
-    _snwprintf(num, ARRAYSIZE(num), L"%d", def->agy_timeout_ms);
-    ensure_ini_key_w(ini_path, L"polling", L"agy_timeout_ms", num);
-
-    _snwprintf(num, ARRAYSIZE(num), L"%d", def->idle_away_sec);
-    ensure_ini_key_w(ini_path, L"presence", L"idle_away_sec", num);
-
-    _snwprintf(num, ARRAYSIZE(num), L"%d", def->snooze_1_sec);
-    ensure_ini_key_w(ini_path, L"snooze", L"snooze_1_sec", num);
-    _snwprintf(num, ARRAYSIZE(num), L"%d", def->snooze_2_sec);
-    ensure_ini_key_w(ini_path, L"snooze", L"snooze_2_sec", num);
-
-    _snwprintf(num, ARRAYSIZE(num), L"%d", def->weekly_window_sec);
-    ensure_ini_key_w(ini_path, L"quota", L"weekly_window_sec", num);
-
-    ensure_ini_key_w(ini_path, L"tray", L"icon_mode", L"circle");
-    ensure_ini_key_w(ini_path, L"tray", L"show_sign", L"1");
-    ensure_ini_key_w(ini_path, L"tray", L"track", L"weekly");
-    ensure_ini_key_w(ini_path, L"tray", L"bg_color", L"#18181B");
-    ensure_ini_key_w(ini_path, L"tray", L"color_ok", L"#22C55E");
-    ensure_ini_key_w(ini_path, L"tray", L"color_warn", L"#F59E0B");
-    ensure_ini_key_w(ini_path, L"tray", L"color_err", L"#EF4444");
+static bool any_ini_key_missing(const wchar_t *ini_path) {
+    return has_missing_ini_key(ini_path, L"polling", L"min_poll_sec") ||
+           has_missing_ini_key(ini_path, L"polling", L"max_poll_sec") ||
+           has_missing_ini_key(ini_path, L"polling", L"away_min_poll_sec") ||
+           has_missing_ini_key(ini_path, L"polling", L"agy_timeout_ms") ||
+           has_missing_ini_key(ini_path, L"presence", L"idle_away_sec") ||
+           has_missing_ini_key(ini_path, L"snooze", L"snooze_1_sec") ||
+           has_missing_ini_key(ini_path, L"snooze", L"snooze_2_sec") ||
+           has_missing_ini_key(ini_path, L"quota", L"weekly_window_sec") ||
+           has_missing_ini_key(ini_path, L"tray", L"icon_mode") ||
+           has_missing_ini_key(ini_path, L"tray", L"show_sign") ||
+           has_missing_ini_key(ini_path, L"tray", L"track") ||
+           has_missing_ini_key(ini_path, L"tray", L"bg_color") ||
+           has_missing_ini_key(ini_path, L"tray", L"color_ok") ||
+           has_missing_ini_key(ini_path, L"tray", L"color_warn") ||
+           has_missing_ini_key(ini_path, L"tray", L"color_err");
 }
 
 void config_load_or_create(const wchar_t *exe_dir, AppConfig *cfg) {
@@ -144,11 +155,11 @@ void config_load_or_create(const wchar_t *exe_dir, AppConfig *cfg) {
     ini_path[MAX_PATH - 1] = L'\0';
 
     if (GetFileAttributesW(ini_path) == INVALID_FILE_ATTRIBUTES) {
-        write_default_ini(ini_path, cfg);
+        write_ini_with_comments(ini_path, cfg);
         return;
     }
 
-    ensure_all_ini_keys(ini_path, cfg);
+    bool rewrite_needed = any_ini_key_missing(ini_path);
 
     cfg->min_poll_sec = clamp_int(
         (int)GetPrivateProfileIntW(L"polling", L"min_poll_sec", DEFAULT_MIN_POLL_SEC, ini_path),
@@ -215,6 +226,10 @@ void config_load_or_create(const wchar_t *exe_dir, AppConfig *cfg) {
     GetPrivateProfileStringW(L"tray", L"color_err", L"#EF4444", wbuf, ARRAYSIZE(wbuf), ini_path);
     trim_w(wbuf);
     parse_hex_color(wbuf, &cfg->tray_color_err);
+
+    if (rewrite_needed) {
+        write_ini_with_comments(ini_path, cfg);
+    }
 }
 
 void config_save_tray_mode(const wchar_t *exe_dir, TrayIconMode mode) {
