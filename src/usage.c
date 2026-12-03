@@ -227,13 +227,17 @@ void fetch_and_parse_usage(const AppConfig *cfg, UsageSnapshot *out) {
     }
     SetHandleInformation(read_pipe, HANDLE_FLAG_INHERIT, 0);
 
+    HANDLE h_nul = CreateFileW(L"NUL", GENERIC_READ,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE,
+                               &sa, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+
     STARTUPINFOW si = {0};
     si.cb = sizeof(si);
     si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
     si.wShowWindow = SW_HIDE;
     si.hStdOutput = write_pipe;
     si.hStdError = write_pipe;
-    si.hStdInput = NULL;
+    si.hStdInput = (h_nul != INVALID_HANDLE_VALUE) ? h_nul : NULL;
 
     PROCESS_INFORMATION pi = {0};
     wchar_t cmd[] = L"agy usage";
@@ -252,6 +256,7 @@ void fetch_and_parse_usage(const AppConfig *cfg, UsageSnapshot *out) {
     );
 
     CloseHandle(write_pipe);
+    if (h_nul != INVALID_HANDLE_VALUE) CloseHandle(h_nul);
 
     if (!ok) {
         DWORD err = GetLastError();
