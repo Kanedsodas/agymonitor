@@ -24,6 +24,8 @@ static HWND g_btn_s1h = NULL;
 static HWND g_btn_s4h = NULL;
 static HWND g_btn_sreset = NULL;
 static HWND g_btn_errlog = NULL;
+static HWND g_hover_btn = NULL;
+static WNDPROC g_orig_btn_proc = NULL;
 
 static HICON create_status_icon(COLORREF fill_rgb) {
     const int size = 16;
@@ -586,18 +588,47 @@ static void draw_popup_contents(HDC hdc, const RECT *rc, const AppState *state) 
     DrawTextW(hdc, wfoot, -1, &r_foot, DT_LEFT | DT_SINGLELINE);
 }
 
+static LRESULT CALLBACK btn_subclass_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    switch (msg) {
+        case WM_MOUSEMOVE:
+            if (g_hover_btn != hwnd) {
+                g_hover_btn = hwnd;
+                TRACKMOUSEEVENT tme = {0};
+                tme.cbSize = sizeof(tme);
+                tme.dwFlags = TME_LEAVE;
+                tme.hwndTrack = hwnd;
+                TrackMouseEvent(&tme);
+                InvalidateRect(hwnd, NULL, FALSE);
+            }
+            break;
+        case WM_MOUSELEAVE:
+            if (g_hover_btn == hwnd) {
+                g_hover_btn = NULL;
+                InvalidateRect(hwnd, NULL, FALSE);
+            }
+            break;
+        case WM_SETCURSOR:
+            SetCursor(LoadCursorW(NULL, IDC_HAND));
+            return TRUE;
+    }
+    return CallWindowProcW(g_orig_btn_proc, hwnd, msg, wParam, lParam);
+}
+
 static void draw_dark_button(const DRAWITEMSTRUCT *dis) {
     HDC hdc = dis->hDC;
     RECT rc = dis->rcItem;
     bool pressed = (dis->itemState & ODS_SELECTED) != 0;
     bool focused = (dis->itemState & ODS_FOCUS) != 0;
+    bool hovered = (dis->hwndItem == g_hover_btn);
 
     HBRUSH outer_bg = CreateSolidBrush(RGB(24, 24, 27));
     FillRect(hdc, &rc, outer_bg);
     DeleteObject(outer_bg);
 
-    COLORREF fill_col = pressed ? RGB(63, 63, 70) : RGB(39, 39, 42);
-    COLORREF border_col = focused ? RGB(113, 113, 122) : RGB(63, 63, 70);
+    COLORREF fill_col = pressed ? RGB(82, 82, 91)
+                                : (hovered ? RGB(54, 54, 62) : RGB(39, 39, 42));
+    COLORREF border_col = hovered ? RGB(113, 113, 122)
+                                  : (focused ? RGB(96, 96, 106) : RGB(63, 63, 70));
     HBRUSH fill = CreateSolidBrush(fill_col);
     HPEN pen = CreatePen(PS_SOLID, 1, border_col);
     HGDIOBJ old_br = SelectObject(hdc, fill);
@@ -885,6 +916,12 @@ void ui_show_popup(HINSTANCE hInst, HWND main_hwnd, AppState *state, bool activa
         SendMessageW(g_btn_s4h, WM_SETFONT, (WPARAM)g_font_small, TRUE);
         SendMessageW(g_btn_sreset, WM_SETFONT, (WPARAM)g_font_small, TRUE);
         SendMessageW(g_btn_errlog, WM_SETFONT, (WPARAM)g_font_small, TRUE);
+
+        HWND btns[6] = {g_btn_close, g_btn_check, g_btn_s1h, g_btn_s4h, g_btn_sreset, g_btn_errlog};
+        for (int i = 0; i < 6; i++) {
+            WNDPROC prev = (WNDPROC)SetWindowLongPtrW(btns[i], GWLP_WNDPROC, (LONG_PTR)btn_subclass_proc);
+            if (!g_orig_btn_proc) g_orig_btn_proc = prev;
+        }
     }
 
     update_snooze_button_labels(state);
