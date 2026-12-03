@@ -48,7 +48,7 @@ void config_set_defaults(AppConfig *cfg) {
 
     cfg->tray_icon_mode = TRAY_MODE_CIRCLE;
     cfg->tray_show_sign = true;
-    snprintf(cfg->tray_track, sizeof(cfg->tray_track), "weekly");
+    snprintf(cfg->tray_track, sizeof(cfg->tray_track), "gemini weekly");
     cfg->tray_bg_transparent = false;
     cfg->tray_bg_color = RGB(24, 24, 27);   /* #18181B */
     cfg->tray_color_ok = RGB(34, 197, 94);  /* #22C55E */
@@ -101,7 +101,7 @@ static void write_ini_with_comments(const wchar_t *ini_path, const AppConfig *cf
             "icon_mode=%s\n"
             "; Delta sign: 1 (show +/-) | 0 (omit sign for larger 2-digit numbers)\n"
             "show_sign=%d\n"
-            "; Which quota(s) to show in delta mode: weekly | five_hour | all | or filter text (e.g. gemini weekly, claude)\n"
+            "; Which quota(s) to show in delta mode: weekly | five_hour | all | or filter text (default: gemini weekly)\n"
             "track=%s\n"
             "; Delta icon background: #RRGGBB hex | transparent\n"
             "bg_color=%s\n"
@@ -213,7 +213,7 @@ void config_load_or_create(const wchar_t *exe_dir, AppConfig *cfg) {
 
     cfg->tray_show_sign = (GetPrivateProfileIntW(L"tray", L"show_sign", 1, ini_path) != 0);
 
-    GetPrivateProfileStringW(L"tray", L"track", L"weekly", wbuf, ARRAYSIZE(wbuf), ini_path);
+    GetPrivateProfileStringW(L"tray", L"track", L"gemini weekly", wbuf, ARRAYSIZE(wbuf), ini_path);
     trim_w(wbuf);
     if (wbuf[0] != L'\0') {
         WideCharToMultiByte(CP_UTF8, 0, wbuf, -1, cfg->tray_track, sizeof(cfg->tray_track), NULL, NULL);

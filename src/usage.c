@@ -366,7 +366,29 @@ static bool entry_matches_tray_track(const QuotaEntry *e, const char *track) {
     }
     char combined[140];
     snprintf(combined, sizeof(combined), "%s %s", e->model, e->limit_type);
-    return contains_icase(combined, track);
+
+    /* Token-based AND matching so "gemini weekly" or "claude 5h" matches */
+    char copy[64];
+    safe_copy(copy, sizeof(copy), track, strlen(track));
+    char *p = copy;
+    bool any_token = false;
+    while (*p) {
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p == '\0') break;
+        char *tok = p;
+        while (*p && *p != ' ' && *p != '\t') p++;
+        if (*p) *p++ = '\0';
+        any_token = true;
+
+        if (_stricmp(tok, "5h") == 0) {
+            if (!contains_icase(combined, "five hour") && !contains_icase(combined, "5h")) {
+                return false;
+            }
+        } else if (!contains_icase(combined, tok)) {
+            return false;
+        }
+    }
+    return any_token;
 }
 
 bool compute_tray_delta(const UsageSnapshot *snap, const AppConfig *cfg,

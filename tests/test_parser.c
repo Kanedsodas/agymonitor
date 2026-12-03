@@ -110,6 +110,14 @@ int main(void) {
     assert(compute_tray_delta(&snap, &cfg, &tdelta, &tfound));
     assert(!tfound); /* only Claude entry is unstarted */
 
+    snprintf(cfg.tray_track, sizeof(cfg.tray_track), "gemini weekly");
+    assert(compute_tray_delta(&snap, &cfg, &tdelta, &tfound));
+    assert(tfound && tdelta == 35);
+
+    snprintf(cfg.tray_track, sizeof(cfg.tray_track), "gemini 5h");
+    assert(compute_tray_delta(&snap, &cfg, &tdelta, &tfound));
+    assert(tfound && tdelta == -10);
+
     printf("All parser, baseline, and scheduler tests passed!\n");
     return 0;
 }
