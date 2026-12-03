@@ -6,10 +6,26 @@
 #include <time.h>
 
 #define MAX_QUOTAS 16
-#define WEEKLY_WINDOW_SEC (7 * 24 * 3600)
-#define MIN_POLL_SEC 300   /* 5 minutes */
-#define MAX_POLL_SEC 1800  /* 30 minutes */
-#define IDLE_AWAY_MS 180000 /* 3 minutes */
+
+#define DEFAULT_WEEKLY_WINDOW_SEC (7 * 24 * 3600)
+#define DEFAULT_MIN_POLL_SEC 300        /* 5 minutes */
+#define DEFAULT_MAX_POLL_SEC 1800       /* 30 minutes */
+#define DEFAULT_AWAY_MIN_POLL_SEC 900   /* 15 minutes */
+#define DEFAULT_IDLE_AWAY_SEC 180       /* 3 minutes */
+#define DEFAULT_AGY_TIMEOUT_MS 20000    /* 20 seconds */
+#define DEFAULT_SNOOZE_1_SEC 3600       /* 1 hour */
+#define DEFAULT_SNOOZE_2_SEC (4 * 3600) /* 4 hours */
+
+typedef struct {
+    int min_poll_sec;
+    int max_poll_sec;
+    int away_min_poll_sec;
+    int idle_away_sec;
+    int agy_timeout_ms;
+    int snooze_1_sec;
+    int snooze_2_sec;
+    int weekly_window_sec;
+} AppConfig;
 
 typedef enum {
     ICON_STATE_OK = 0,
@@ -47,6 +63,7 @@ typedef struct {
 typedef struct {
     wchar_t exe_dir[MAX_PATH];
     wchar_t exe_path[MAX_PATH];
+    AppConfig cfg;
 
     UsageSnapshot current;
     UsageSnapshot previous;

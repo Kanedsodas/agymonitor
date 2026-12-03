@@ -83,7 +83,10 @@ static bool parse_pct(const char *s, int *out_pct) {
     return true;
 }
 
-bool parse_agy_usage(const char *output, time_t now_utc, UsageSnapshot *out) {
+bool parse_agy_usage(const char *output, time_t now_utc, const AppConfig *cfg, UsageSnapshot *out) {
+    int weekly_window_sec = (cfg && cfg->weekly_window_sec > 0)
+                                ? cfg->weekly_window_sec
+                                : DEFAULT_WEEKLY_WINDOW_SEC;
     memset(out, 0, sizeof(*out));
     out->fetched_utc = now_utc;
     safe_copy(out->raw_output, sizeof(out->raw_output), output ? output : "",
@@ -169,8 +172,8 @@ bool parse_agy_usage(const char *output, time_t now_utc, UsageSnapshot *out) {
             if (e->is_weekly) {
                 double rem_sec = difftime(e->reset_utc, now_utc);
                 if (rem_sec < 0.0) rem_sec = 0.0;
-                if (rem_sec > (double)WEEKLY_WINDOW_SEC) rem_sec = (double)WEEKLY_WINDOW_SEC;
-                e->baseline_pct = (rem_sec / (double)WEEKLY_WINDOW_SEC) * 100.0;
+                if (rem_sec > (double)weekly_window_sec) rem_sec = (double)weekly_window_sec;
+                e->baseline_pct = (rem_sec / (double)weekly_window_sec) * 100.0;
                 e->delta_pct = (double)e->remaining_pct - e->baseline_pct;
                 e->below_baseline = ((double)e->remaining_pct < e->baseline_pct);
             } else {
@@ -196,7 +199,10 @@ bool parse_agy_usage(const char *output, time_t now_utc, UsageSnapshot *out) {
     return true;
 }
 
-void fetch_and_parse_usage(UsageSnapshot *out) {
+void fetch_and_parse_usage(const AppConfig *cfg, UsageSnapshot *out) {
+    int timeout_ms = (cfg && cfg->agy_timeout_ms > 0)
+                         ? cfg->agy_timeout_ms
+                         : DEFAULT_AGY_TIMEOUT_MS;
     memset(out, 0, sizeof(*out));
     time_t now_utc = time(NULL);
     out->fetched_utc = now_utc;
@@ -260,14 +266,14 @@ void fetch_and_parse_usage(UsageSnapshot *out) {
     buf[total] = '\0';
     CloseHandle(read_pipe);
 
-    DWORD wait_res = WaitForSingleObject(pi.hProcess, 20000);
+    DWORD wait_res = WaitForSingleObject(pi.hProcess, (DWORD)timeout_ms);
     if (wait_res == WAIT_TIMEOUT) {
         TerminateProcess(pi.hProcess, 1);
         CloseHandle(pi.hProcess);
         CloseHandle(pi.hThread);
         safe_copy(out->raw_output, sizeof(out->raw_output), buf, total);
         snprintf(out->error_msg, sizeof(out->error_msg),
-                 "'agy usage' timed out after 20s.");
+                 "'agy usage' timed out after %ds.", timeout_ms / 1000);
         return;
     }
 
@@ -283,13 +289,18 @@ void fetch_and_parse_usage(UsageSnapshot *out) {
         return;
     }
 
-    parse_agy_usage(buf, time(NULL), out);
+    parse_agy_usage(buf, time(NULL), cfg, out);
 }
 
 int compute_next_interval_sec(const UsageSnapshot *cur, const UsageSnapshot *prev,
-                              bool has_prev, bool user_present) {
+                              bool has_prev, bool user_present, const AppConfig *cfg) {
+    int min_poll = (cfg && cfg->min_poll_sec > 0) ? cfg->min_poll_sec : DEFAULT_MIN_POLL_SEC;
+    int max_poll = (cfg && cfg->max_poll_sec >= min_poll) ? cfg->max_poll_sec : DEFAULT_MAX_POLL_SEC;
+    int away_min = (cfg && cfg->away_min_poll_sec >= min_poll) ? cfg->away_min_poll_sec : DEFAULT_AWAY_MIN_POLL_SEC;
+    if (away_min > max_poll) away_min = max_poll;
+
     if (!cur || !cur->valid) {
-        return MIN_POLL_SEC;
+        return min_poll;
     }
 
     double max_burn_per_hr = 0.0;
@@ -323,14 +334,14 @@ int compute_next_interval_sec(const UsageSnapshot *cur, const UsageSnapshot *pre
     if (t > 1.0) t = 1.0;
     if (t < 0.0) t = 0.0;
 
-    int interval = (int)(MAX_POLL_SEC - t * (MAX_POLL_SEC - MIN_POLL_SEC));
+    int interval = (int)(max_poll - t * (max_poll - min_poll));
 
-    /* If user is away/idle, poll at least every 15 min (or slower) to save resources */
-    if (!user_present && interval < 900) {
-        interval = 900;
+    /* If user is away/idle, poll slower to save resources */
+    if (!user_present && interval < away_min) {
+        interval = away_min;
     }
 
-    if (interval < MIN_POLL_SEC) interval = MIN_POLL_SEC;
-    if (interval > MAX_POLL_SEC) interval = MAX_POLL_SEC;
+    if (interval < min_poll) interval = min_poll;
+    if (interval > max_poll) interval = max_poll;
     return interval;
 }

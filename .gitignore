@@ -9,8 +9,9 @@ out/
 *.exp
 *.lib
 
-# Runtime logs
+# Runtime logs and local config
 logs/
+agymonitor.ini
 
 # IDE / Editor
 *.user

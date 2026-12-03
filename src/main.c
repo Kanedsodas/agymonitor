@@ -1,4 +1,5 @@
 #include "types.h"
+#include "config.h"
 #include "usage.h"
 #include "logger.h"
 #include "presence.h"
@@ -27,11 +28,20 @@ static void init_paths(AppState *app) {
     }
 }
 
+typedef struct {
+    HWND hwnd;
+    AppConfig cfg;
+} WorkerArgs;
+
 static DWORD WINAPI worker_thread_proc(LPVOID param) {
-    HWND hwnd = (HWND)param;
+    WorkerArgs *args = (WorkerArgs *)param;
+    HWND hwnd = args->hwnd;
+    AppConfig cfg = args->cfg;
+    free(args);
+
     UsageSnapshot *snap = (UsageSnapshot *)calloc(1, sizeof(UsageSnapshot));
     if (snap) {
-        fetch_and_parse_usage(snap);
+        fetch_and_parse_usage(&cfg, snap);
         PostMessageW(hwnd, WM_CHECK_DONE, 0, (LPARAM)snap);
     }
     return 0;
@@ -39,12 +49,23 @@ static DWORD WINAPI worker_thread_proc(LPVOID param) {
 
 static void start_check(HWND hwnd) {
     if (g_app.check_in_progress) return;
+    config_load_or_create(g_app.exe_dir, &g_app.cfg);
     g_app.check_in_progress = true;
     ui_refresh_popup(&g_app);
-    HANDLE th = CreateThread(NULL, 0, worker_thread_proc, hwnd, 0, NULL);
+
+    WorkerArgs *args = (WorkerArgs *)malloc(sizeof(WorkerArgs));
+    if (!args) {
+        g_app.check_in_progress = false;
+        return;
+    }
+    args->hwnd = hwnd;
+    args->cfg = g_app.cfg;
+
+    HANDLE th = CreateThread(NULL, 0, worker_thread_proc, args, 0, NULL);
     if (th) {
         CloseHandle(th);
     } else {
+        free(args);
         g_app.check_in_progress = false;
     }
 }
@@ -130,7 +151,7 @@ static void handle_check_done(HWND hwnd, UsageSnapshot *snap) {
     }
 
     int next_sec = compute_next_interval_sec(&g_app.current, &g_app.previous,
-                                             g_app.has_previous, present);
+                                             g_app.has_previous, present, &g_app.cfg);
     schedule_next_check(hwnd, next_sec);
     ui_update_tray(hwnd, &g_app);
     ui_refresh_popup(&g_app);
@@ -149,6 +170,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 if (ui_is_popup_visible()) {
                     ui_hide_popup();
                 } else {
+                    config_load_or_create(g_app.exe_dir, &g_app.cfg);
                     ui_show_popup(g_hInst, hwnd, &g_app, true);
                 }
                 update_presence_timer(hwnd);
@@ -199,6 +221,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             int id = LOWORD(wParam);
             switch (id) {
                 case ID_MENU_SHOW:
+                    config_load_or_create(g_app.exe_dir, &g_app.cfg);
                     ui_show_popup(g_hInst, hwnd, &g_app, true);
                     update_presence_timer(hwnd);
                     return 0;
@@ -208,6 +231,9 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                     return 0;
                 case ID_MENU_OPEN_LOGS:
                     open_logs_folder();
+                    return 0;
+                case ID_MENU_OPEN_CONFIG:
+                    config_open_file(g_app.exe_dir);
                     return 0;
                 case ID_BTN_OPEN_ERRLOG:
                     open_error_log();
@@ -222,12 +248,12 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                     }
                     return 0;
                 case ID_BTN_SNOOZE_1H:
-                    snooze_below_baseline_quotas(&g_app, 3600, false);
+                    snooze_below_baseline_quotas(&g_app, g_app.cfg.snooze_1_sec, false);
                     ui_hide_popup();
                     update_presence_timer(hwnd);
                     return 0;
                 case ID_BTN_SNOOZE_4H:
-                    snooze_below_baseline_quotas(&g_app, 4 * 3600, false);
+                    snooze_below_baseline_quotas(&g_app, g_app.cfg.snooze_2_sec, false);
                     ui_hide_popup();
                     update_presence_timer(hwnd);
                     return 0;
@@ -269,7 +295,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
 
     g_hInst = hInstance;
     init_paths(&g_app);
-    g_app.next_interval_sec = MIN_POLL_SEC;
+    config_load_or_create(g_app.exe_dir, &g_app.cfg);
+    g_app.next_interval_sec = g_app.cfg.min_poll_sec;
     g_wm_taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
 
     WNDCLASSEXW wc = {0};

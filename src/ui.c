@@ -450,6 +450,7 @@ void ui_show_context_menu(HWND main_hwnd, const AppState *state) {
     SetMenuDefaultItem(menu, ID_MENU_SHOW, FALSE);
     AppendMenuW(menu, MF_STRING, ID_MENU_CHECK_NOW, L"Check Now");
     AppendMenuW(menu, MF_STRING, ID_MENU_OPEN_LOGS, L"Open Logs Folder");
+    AppendMenuW(menu, MF_STRING, ID_MENU_OPEN_CONFIG, L"Open Config (INI)");
     AppendMenuW(menu, MF_STRING | (is_startup_enabled() ? MF_CHECKED : 0),
                 ID_MENU_STARTUP, L"Start with Windows");
     AppendMenuW(menu, MF_STRING | (state->snooze_count > 0 ? 0 : MF_GRAYED),
@@ -463,6 +464,28 @@ void ui_show_context_menu(HWND main_hwnd, const AppState *state) {
     TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, 0, main_hwnd, NULL);
     PostMessageW(main_hwnd, WM_NULL, 0, 0);
     DestroyMenu(menu);
+}
+
+static void format_snooze_label(int sec, wchar_t *buf, size_t cch) {
+    if (sec >= 86400 && (sec % 86400) == 0) {
+        _snwprintf(buf, cch, L"Snooze %dd", sec / 86400);
+    } else if (sec >= 3600 && (sec % 3600) == 0) {
+        _snwprintf(buf, cch, L"Snooze %dh", sec / 3600);
+    } else {
+        int mins = sec / 60;
+        if (mins < 1) mins = 1;
+        _snwprintf(buf, cch, L"Snooze %dm", mins);
+    }
+    buf[cch - 1] = L'\0';
+}
+
+static void update_snooze_button_labels(const AppState *state) {
+    if (!g_btn_s1h || !g_btn_s4h) return;
+    wchar_t lbl1[32], lbl2[32];
+    format_snooze_label(state->cfg.snooze_1_sec, lbl1, ARRAYSIZE(lbl1));
+    format_snooze_label(state->cfg.snooze_2_sec, lbl2, ARRAYSIZE(lbl2));
+    SetWindowTextW(g_btn_s1h, lbl1);
+    SetWindowTextW(g_btn_s4h, lbl2);
 }
 
 void ui_show_popup(HINSTANCE hInst, HWND main_hwnd, AppState *state, bool activate) {
@@ -508,6 +531,7 @@ void ui_show_popup(HINSTANCE hInst, HWND main_hwnd, AppState *state, bool activa
         SendMessageW(g_btn_errlog, WM_SETFONT, (WPARAM)g_font_small, TRUE);
     }
 
+    update_snooze_button_labels(state);
     SetWindowPos(g_popup, HWND_TOPMOST, x, y, width, height,
                  activate ? SWP_SHOWWINDOW : (SWP_SHOWWINDOW | SWP_NOACTIVATE));
     layout_popup_buttons(width, height, state);
@@ -531,6 +555,7 @@ void ui_refresh_popup(const AppState *state) {
         SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
         int x = wa.right - width - 12;
         int y = wa.bottom - height - 12;
+        update_snooze_button_labels(state);
         SetWindowPos(g_popup, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE);
         layout_popup_buttons(width, height, state);
         InvalidateRect(g_popup, NULL, TRUE);

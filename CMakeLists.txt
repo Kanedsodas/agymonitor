@@ -6,6 +6,7 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 
 add_executable(agymonitor WIN32
     src/main.c
+    src/config.c
     src/usage.c
     src/logger.c
     src/presence.c

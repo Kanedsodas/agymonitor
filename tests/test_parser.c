@@ -20,8 +20,19 @@ int main(void) {
     t.tm_mday = 5;
     time_t now = _mkgmtime(&t);
 
+    AppConfig cfg = {
+        .min_poll_sec = DEFAULT_MIN_POLL_SEC,
+        .max_poll_sec = DEFAULT_MAX_POLL_SEC,
+        .away_min_poll_sec = DEFAULT_AWAY_MIN_POLL_SEC,
+        .idle_away_sec = DEFAULT_IDLE_AWAY_SEC,
+        .agy_timeout_ms = DEFAULT_AGY_TIMEOUT_MS,
+        .snooze_1_sec = DEFAULT_SNOOZE_1_SEC,
+        .snooze_2_sec = DEFAULT_SNOOZE_2_SEC,
+        .weekly_window_sec = DEFAULT_WEEKLY_WINDOW_SEC
+    };
+
     UsageSnapshot snap;
-    assert(parse_agy_usage(sample, now, &snap));
+    assert(parse_agy_usage(sample, now, &cfg, &snap));
     assert(snap.valid);
     assert(snap.count == 4);
     assert(snap.entries[0].is_weekly == true);
@@ -38,26 +49,26 @@ int main(void) {
     t2.tm_hour = 12;
     time_t now2 = _mkgmtime(&t2);
     const char *half_sample = "Claude and GPT models\tWeekly Limit Remaining\t49%\t2026-12-05T00:00:00Z\n";
-    assert(parse_agy_usage(half_sample, now2, &snap));
+    assert(parse_agy_usage(half_sample, now2, &cfg, &snap));
     assert(fabs(snap.entries[0].baseline_pct - 50.0) < 0.01);
     assert(snap.entries[0].below_baseline == true);
 
     /* 3. Changed API format -> must fail with descriptive error */
     UsageSnapshot bad;
-    assert(!parse_agy_usage("New API JSON: {\"quota\": 50}", now, &bad));
+    assert(!parse_agy_usage("New API JSON: {\"quota\": 50}", now, &cfg, &bad));
     assert(!bad.valid);
     assert(bad.error_msg[0] != '\0');
 
-    assert(!parse_agy_usage("", now, &bad));
+    assert(!parse_agy_usage("", now, &cfg, &bad));
     assert(!bad.valid);
 
     /* 4. Adaptive interval */
     UsageSnapshot prev = snap;
     prev.fetched_utc = now2 - 1800; /* 30 min earlier */
-    prev.entries[0].remaining_pct = 53; /* dropped 4% in 0.5h = 8%/hr -> MIN_POLL_SEC */
-    assert(compute_next_interval_sec(&snap, &prev, true, true) == MIN_POLL_SEC);
-    assert(compute_next_interval_sec(&snap, &snap, true, true) == MAX_POLL_SEC);
-    assert(compute_next_interval_sec(&snap, &prev, true, false) >= 900);
+    prev.entries[0].remaining_pct = 53; /* dropped 4% in 0.5h = 8%/hr -> min_poll_sec */
+    assert(compute_next_interval_sec(&snap, &prev, true, true, &cfg) == cfg.min_poll_sec);
+    assert(compute_next_interval_sec(&snap, &snap, true, true, &cfg) == cfg.max_poll_sec);
+    assert(compute_next_interval_sec(&snap, &prev, true, false, &cfg) >= cfg.away_min_poll_sec);
 
     printf("All parser, baseline, and scheduler tests passed!\n");
     return 0;

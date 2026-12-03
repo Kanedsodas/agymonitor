@@ -12,7 +12,8 @@ bool is_user_present(const AppState *state) {
         return true;
     }
     DWORD idle_ms = GetTickCount() - lii.dwTime;
-    return idle_ms < IDLE_AWAY_MS;
+    DWORD threshold_ms = (DWORD)(state->cfg.idle_away_sec > 0 ? state->cfg.idle_away_sec : DEFAULT_IDLE_AWAY_SEC) * 1000u;
+    return idle_ms < threshold_ms;
 }
 
 static void make_quota_key(const QuotaEntry *e, char *buf, size_t sz) {
