@@ -13,6 +13,7 @@
 
 #define TIMER_POLL 1
 #define TIMER_PRESENCE 2
+#define TIMER_AUTO_HIDE 3
 
 static AppState g_app = {0};
 static HINSTANCE g_hInst = NULL;
@@ -139,6 +140,8 @@ static void handle_check_done(HWND hwnd, UsageSnapshot *snap) {
         g_app.icon_state = any_below ? ICON_STATE_WARN : ICON_STATE_OK;
 
         if (has_unsnoozed_alert(&g_app, now_utc)) {
+            g_app.show_launch_popup = false;
+            KillTimer(hwnd, TIMER_AUTO_HIDE);
             if (present) {
                 g_app.pending_alert_popup = false;
                 ui_show_popup(g_hInst, hwnd, &g_app, false);
@@ -147,6 +150,14 @@ static void handle_check_done(HWND hwnd, UsageSnapshot *snap) {
             }
         } else {
             g_app.pending_alert_popup = false;
+            if (g_app.show_launch_popup) {
+                g_app.show_launch_popup = false;
+                if (g_app.cfg.startup_popup_sec > 0 && present) {
+                    ui_show_popup(g_hInst, hwnd, &g_app, false);
+                    SetTimer(hwnd, TIMER_AUTO_HIDE,
+                             (UINT)g_app.cfg.startup_popup_sec * 1000u, NULL);
+                }
+            }
         }
     }
 
@@ -167,6 +178,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
     switch (msg) {
         case WM_TRAYICON:
             if (lParam == WM_LBUTTONUP || lParam == WM_LBUTTONDBLCLK) {
+                KillTimer(hwnd, TIMER_AUTO_HIDE);
                 if (ui_is_popup_visible()) {
                     ui_hide_popup();
                 } else {
@@ -177,6 +189,11 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 return 0;
             } else if (lParam == WM_RBUTTONUP || lParam == WM_CONTEXTMENU) {
                 ui_show_context_menu(hwnd, &g_app);
+                return 0;
+            } else if (wParam == TIMER_AUTO_HIDE) {
+                KillTimer(hwnd, TIMER_AUTO_HIDE);
+                ui_hide_popup();
+                update_presence_timer(hwnd);
                 return 0;
             }
             break;
@@ -197,6 +214,11 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                     ui_show_popup(g_hInst, hwnd, &g_app, false);
                 }
                 ui_refresh_popup(&g_app);
+                update_presence_timer(hwnd);
+                return 0;
+            } else if (wParam == TIMER_AUTO_HIDE) {
+                KillTimer(hwnd, TIMER_AUTO_HIDE);
+                ui_hide_popup();
                 update_presence_timer(hwnd);
                 return 0;
             }
@@ -221,6 +243,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             int id = LOWORD(wParam);
             switch (id) {
                 case ID_MENU_SHOW:
+                    KillTimer(hwnd, TIMER_AUTO_HIDE);
                     config_load_or_create(g_app.exe_dir, &g_app.cfg);
                     ui_show_popup(g_hInst, hwnd, &g_app, true);
                     update_presence_timer(hwnd);
@@ -280,6 +303,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         case WM_DESTROY:
             KillTimer(hwnd, TIMER_POLL);
             KillTimer(hwnd, TIMER_PRESENCE);
+            KillTimer(hwnd, TIMER_AUTO_HIDE);
             WTSUnRegisterSessionNotification(hwnd);
             ui_cleanup(hwnd);
             PostQuitMessage(0);
@@ -305,6 +329,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     init_paths(&g_app);
     config_load_or_create(g_app.exe_dir, &g_app.cfg);
     g_app.next_interval_sec = g_app.cfg.min_poll_sec;
+    g_app.show_launch_popup = (g_app.cfg.startup_popup_sec > 0);
     g_wm_taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
 
     WNDCLASSEXW wc = {0};

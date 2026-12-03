@@ -53,6 +53,7 @@ void config_set_defaults(AppConfig *cfg) {
     cfg->tray_color_ok = RGB(34, 197, 94);  /* #22C55E */
     cfg->tray_color_warn = RGB(245, 158, 11); /* #F59E0B */
     cfg->tray_color_err = RGB(239, 68, 68); /* #EF4444 */
+    cfg->startup_popup_sec = DEFAULT_STARTUP_POPUP_SEC;
 }
 
 static void write_ini_with_comments(const wchar_t *ini_path, const AppConfig *cfg) {
@@ -104,7 +105,9 @@ static void write_ini_with_comments(const wchar_t *ini_path, const AppConfig *cf
             "; Delta icon text colors (#RRGGBB hex)\n"
             "color_ok=#%02X%02X%02X\n"
             "color_warn=#%02X%02X%02X\n"
-            "color_err=#%02X%02X%02X\n",
+            "color_err=#%02X%02X%02X\n"
+            "; Brief non-activating status popup on launch in seconds (0 to disable, 0-30, default: 4)\n"
+            "startup_popup_sec=%d\n",
             cfg->min_poll_sec,
             cfg->max_poll_sec,
             cfg->away_min_poll_sec,
@@ -119,7 +122,8 @@ static void write_ini_with_comments(const wchar_t *ini_path, const AppConfig *cf
             bg_str,
             GetRValue(cfg->tray_color_ok), GetGValue(cfg->tray_color_ok), GetBValue(cfg->tray_color_ok),
             GetRValue(cfg->tray_color_warn), GetGValue(cfg->tray_color_warn), GetBValue(cfg->tray_color_warn),
-            GetRValue(cfg->tray_color_err), GetGValue(cfg->tray_color_err), GetBValue(cfg->tray_color_err));
+            GetRValue(cfg->tray_color_err), GetGValue(cfg->tray_color_err), GetBValue(cfg->tray_color_err),
+            cfg->startup_popup_sec);
     fclose(f);
 }
 
@@ -144,7 +148,8 @@ static bool any_ini_key_missing(const wchar_t *ini_path) {
            has_missing_ini_key(ini_path, L"tray", L"bg_color") ||
            has_missing_ini_key(ini_path, L"tray", L"color_ok") ||
            has_missing_ini_key(ini_path, L"tray", L"color_warn") ||
-           has_missing_ini_key(ini_path, L"tray", L"color_err");
+           has_missing_ini_key(ini_path, L"tray", L"color_err") ||
+           has_missing_ini_key(ini_path, L"tray", L"startup_popup_sec");
 }
 
 void config_load_or_create(const wchar_t *exe_dir, AppConfig *cfg) {
@@ -226,6 +231,10 @@ void config_load_or_create(const wchar_t *exe_dir, AppConfig *cfg) {
     GetPrivateProfileStringW(L"tray", L"color_err", L"#EF4444", wbuf, ARRAYSIZE(wbuf), ini_path);
     trim_w(wbuf);
     parse_hex_color(wbuf, &cfg->tray_color_err);
+
+    cfg->startup_popup_sec = clamp_int(
+        (int)GetPrivateProfileIntW(L"tray", L"startup_popup_sec", DEFAULT_STARTUP_POPUP_SEC, ini_path),
+        0, 30);
 
     if (rewrite_needed) {
         write_ini_with_comments(ini_path, cfg);

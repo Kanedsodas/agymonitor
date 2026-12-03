@@ -16,6 +16,7 @@
 #define DEFAULT_SNOOZE_1_SEC 3600       /* 1 hour */
 #define DEFAULT_SNOOZE_2_SEC (4 * 3600) /* 4 hours */
 #define DEFAULT_FIVE_HOUR_WINDOW_SEC (5 * 3600)
+#define DEFAULT_STARTUP_POPUP_SEC 4
 
 typedef enum {
     TRAY_MODE_CIRCLE = 0,
@@ -40,6 +41,7 @@ typedef struct {
     COLORREF tray_color_ok;
     COLORREF tray_color_warn;
     COLORREF tray_color_err;
+    int startup_popup_sec;
 } AppConfig;
 
 typedef enum {
@@ -93,6 +95,7 @@ typedef struct {
 
     bool pending_alert_popup;
     bool pending_error_popup;
+    bool show_launch_popup;
     bool session_locked;
 
     IconState icon_state;

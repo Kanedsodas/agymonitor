@@ -16,7 +16,7 @@ A lightweight, zero-dependency Win32 C11 system tray utility that monitors your 
   - `[presence]`: `idle_away_sec` (180)
   - `[snooze]`: `snooze_1_sec` (3600), `snooze_2_sec` (14400)
   - `[quota]`: `weekly_window_sec` (604800)
-  - `[tray]`: `icon_mode` (`circle` or `delta`), `show_sign` (`1` or `0` — omit `+/-` for larger 2-digit rendering), `track` (`weekly`, `five_hour`, `all`, or filter text like `gemini weekly`), `bg_color` (`#18181B` or `transparent`), `color_ok` (`#22C55E`), `color_warn` (`#F59E0B`), `color_err` (`#EF4444`)
+  - `[tray]`: `icon_mode` (`circle` or `delta`), `show_sign` (`1` or `0` — omit `+/-` for larger 2-digit rendering), `track` (`weekly`, `five_hour`, `all`, or filter text like `gemini weekly`), `bg_color` (`#18181B` or `transparent`), `color_ok` (`#22C55E`), `color_warn` (`#F59E0B`), `color_err` (`#EF4444`), `startup_popup_sec` (`4`, set `0` to disable brief launch popup)
 
 ## Requirements
 
