@@ -1,0 +1,11 @@
+#ifndef AGYMONITOR_USAGE_H
+#define AGYMONITOR_USAGE_H
+
+#include "types.h"
+
+bool parse_agy_usage(const char *output, time_t now_utc, UsageSnapshot *out);
+void fetch_and_parse_usage(UsageSnapshot *out);
+int compute_next_interval_sec(const UsageSnapshot *cur, const UsageSnapshot *prev,
+                              bool has_prev, bool user_present);
+
+#endif /* AGYMONITOR_USAGE_H */

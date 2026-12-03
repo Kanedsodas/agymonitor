@@ -1,0 +1,542 @@
+#include "ui.h"
+#include "startup.h"
+#include "logger.h"
+#include <shellapi.h>
+#include <stdio.h>
+#include <string.h>
+#include <math.h>
+
+static HICON g_icons[3] = {NULL, NULL, NULL};
+static HWND g_popup = NULL;
+static HFONT g_font_title = NULL;
+static HFONT g_font_body = NULL;
+static HFONT g_font_small = NULL;
+static HFONT g_font_bold = NULL;
+static HBRUSH g_bg_brush = NULL;
+static AppState *g_state = NULL;
+static HWND g_main_hwnd = NULL;
+
+static HWND g_btn_close = NULL;
+static HWND g_btn_check = NULL;
+static HWND g_btn_s1h = NULL;
+static HWND g_btn_s4h = NULL;
+static HWND g_btn_sreset = NULL;
+static HWND g_btn_errlog = NULL;
+
+static HICON create_status_icon(COLORREF fill_rgb) {
+    const int size = 16;
+    BITMAPV5HEADER bi = {0};
+    bi.bV5Size = sizeof(bi);
+    bi.bV5Width = size;
+    bi.bV5Height = -size;
+    bi.bV5Planes = 1;
+    bi.bV5BitCount = 32;
+    bi.bV5Compression = BI_BITFIELDS;
+    bi.bV5RedMask = 0x00FF0000;
+    bi.bV5GreenMask = 0x0000FF00;
+    bi.bV5BlueMask = 0x000000FF;
+    bi.bV5AlphaMask = 0xFF000000;
+
+    HDC hdc = GetDC(NULL);
+    DWORD *pixels = NULL;
+    HBITMAP hbm_color = CreateDIBSection(hdc, (BITMAPINFO *)&bi, DIB_RGB_COLORS,
+                                         (void **)&pixels, NULL, 0);
+    ReleaseDC(NULL, hdc);
+    if (!hbm_color || !pixels) return NULL;
+
+    BYTE fr = GetRValue(fill_rgb);
+    BYTE fg = GetGValue(fill_rgb);
+    BYTE fb = GetBValue(fill_rgb);
+
+    double cx = 7.5, cy = 7.5;
+    for (int y = 0; y < size; y++) {
+        for (int x = 0; x < size; x++) {
+            double dx = x - cx;
+            double dy = y - cy;
+            double dist = sqrt(dx * dx + dy * dy);
+            DWORD argb = 0;
+            if (dist <= 5.6) {
+                argb = (0xFFu << 24) | ((DWORD)fr << 16) | ((DWORD)fg << 8) | (DWORD)fb;
+            } else if (dist <= 6.8) {
+                /* Dark outline for visibility on light & dark taskbars */
+                argb = 0xFF18181Bu;
+            } else if (dist <= 7.4) {
+                argb = 0x6618181Bu;
+            }
+            pixels[y * size + x] = argb;
+        }
+    }
+
+    HBITMAP hbm_mask = CreateBitmap(size, size, 1, 1, NULL);
+    ICONINFO ii = {0};
+    ii.fIcon = TRUE;
+    ii.hbmMask = hbm_mask;
+    ii.hbmColor = hbm_color;
+    HICON icon = CreateIconIndirect(&ii);
+
+    DeleteObject(hbm_color);
+    DeleteObject(hbm_mask);
+    return icon;
+}
+
+static void format_countdown(time_t target_utc, time_t now_utc, char *buf, size_t sz) {
+    double diff = difftime(target_utc, now_utc);
+    if (diff <= 0) {
+        snprintf(buf, sz, "now");
+        return;
+    }
+    long sec = (long)diff;
+    long days = sec / 86400;
+    long hours = (sec % 86400) / 3600;
+    long mins = (sec % 3600) / 60;
+    if (days > 0) {
+        snprintf(buf, sz, "%ldd %ldh", days, hours);
+    } else if (hours > 0) {
+        snprintf(buf, sz, "%ldh %ldm", hours, mins);
+    } else {
+        snprintf(buf, sz, "%ldm", mins);
+    }
+}
+
+static void add_tray_icon(HWND hwnd, const AppState *state) {
+    NOTIFYICONDATAW nid = {0};
+    nid.cbSize = sizeof(nid);
+    nid.hWnd = hwnd;
+    nid.uID = 1;
+    nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    nid.uCallbackMessage = WM_TRAYICON;
+    nid.hIcon = g_icons[state->icon_state];
+    wcsncpy(nid.szTip, L"Agy Quota Monitor", ARRAYSIZE(nid.szTip) - 1);
+    Shell_NotifyIconW(NIM_ADD, &nid);
+}
+
+static void draw_popup_contents(HDC hdc, const RECT *rc, const AppState *state) {
+    SetBkMode(hdc, TRANSPARENT);
+
+    /* Background */
+    HBRUSH bg = CreateSolidBrush(RGB(24, 24, 27));
+    FillRect(hdc, rc, bg);
+    DeleteObject(bg);
+
+    int pad = 14;
+    int w = rc->right - rc->left;
+
+    /* Header */
+    SelectObject(hdc, g_font_title);
+    SetTextColor(hdc, RGB(244, 244, 245));
+    RECT r_title = {pad, 12, w - 90, 36};
+    DrawTextW(hdc, L"Agy Quota Monitor", -1, &r_title, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+    /* Status pill */
+    const wchar_t *badge = L"OK";
+    COLORREF badge_col = RGB(34, 197, 94);
+    if (state->icon_state == ICON_STATE_ERROR) {
+        badge = L"ERROR";
+        badge_col = RGB(239, 68, 68);
+    } else if (state->icon_state == ICON_STATE_WARN) {
+        badge = L"BELOW BASELINE";
+        badge_col = RGB(245, 158, 11);
+    }
+    SelectObject(hdc, g_font_small);
+    SetTextColor(hdc, badge_col);
+    RECT r_badge = {pad, 34, w - 90, 50};
+    DrawTextW(hdc, badge, -1, &r_badge, DT_LEFT | DT_SINGLELINE);
+
+    int y = 56;
+    time_t now_utc = time(NULL);
+
+    if (!state->current.valid) {
+        /* Error card */
+        RECT card = {pad, y, w - pad, y + 170};
+        HBRUSH err_bg = CreateSolidBrush(RGB(69, 10, 10));
+        HPEN err_pen = CreatePen(PS_SOLID, 1, RGB(239, 68, 68));
+        SelectObject(hdc, err_bg);
+        SelectObject(hdc, err_pen);
+        RoundRect(hdc, card.left, card.top, card.right, card.bottom, 8, 8);
+        DeleteObject(err_bg);
+        DeleteObject(err_pen);
+
+        SelectObject(hdc, g_font_bold);
+        SetTextColor(hdc, RGB(254, 202, 202));
+        RECT r_eh = {card.left + 10, card.top + 8, card.right - 10, card.top + 28};
+        DrawTextW(hdc, L"Failed to read 'agy usage':", -1, &r_eh, DT_LEFT | DT_SINGLELINE);
+
+        wchar_t werr[512];
+        MultiByteToWideChar(CP_UTF8, 0,
+                            state->current.error_msg[0] ? state->current.error_msg : "Unknown error",
+                            -1, werr, ARRAYSIZE(werr));
+        SelectObject(hdc, g_font_body);
+        SetTextColor(hdc, RGB(254, 226, 226));
+        RECT r_em = {card.left + 10, card.top + 30, card.right - 10, card.top + 85};
+        DrawTextW(hdc, werr, -1, &r_em, DT_LEFT | DT_WORDBREAK);
+
+        if (state->current.raw_output[0] != '\0') {
+            wchar_t wraw[512];
+            MultiByteToWideChar(CP_UTF8, 0, state->current.raw_output, -1, wraw, ARRAYSIZE(wraw));
+            SelectObject(hdc, g_font_small);
+            SetTextColor(hdc, RGB(212, 212, 216));
+            RECT r_raw = {card.left + 10, card.top + 90, card.right - 10, card.bottom - 8};
+            DrawTextW(hdc, wraw, -1, &r_raw, DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS);
+        }
+        y = card.bottom + 12;
+    } else {
+        for (int i = 0; i < state->current.count; i++) {
+            const QuotaEntry *e = &state->current.entries[i];
+            RECT card = {pad, y, w - pad, y + 60};
+            COLORREF border_col = e->below_baseline ? RGB(245, 158, 11) : RGB(63, 63, 70);
+            HBRUSH cbg = CreateSolidBrush(RGB(39, 39, 42));
+            HPEN cpen = CreatePen(PS_SOLID, 1, border_col);
+            SelectObject(hdc, cbg);
+            SelectObject(hdc, cpen);
+            RoundRect(hdc, card.left, card.top, card.right, card.bottom, 8, 8);
+            DeleteObject(cbg);
+            DeleteObject(cpen);
+
+            char line1[140];
+            snprintf(line1, sizeof(line1), "%s - %s", e->model, e->limit_type);
+            wchar_t wline1[140];
+            MultiByteToWideChar(CP_UTF8, 0, line1, -1, wline1, ARRAYSIZE(wline1));
+
+            SelectObject(hdc, g_font_bold);
+            SetTextColor(hdc, RGB(244, 244, 245));
+            RECT r_l1 = {card.left + 10, card.top + 6, card.right - 70, card.top + 24};
+            DrawTextW(hdc, wline1, -1, &r_l1, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+            wchar_t wpct[16];
+            _snwprintf(wpct, ARRAYSIZE(wpct), L"%d%%", e->remaining_pct);
+            SetTextColor(hdc, e->below_baseline ? RGB(251, 191, 36) : RGB(74, 222, 128));
+            RECT r_pct = {card.right - 65, card.top + 6, card.right - 10, card.top + 24};
+            DrawTextW(hdc, wpct, -1, &r_pct, DT_RIGHT | DT_SINGLELINE);
+
+            /* Progress bar */
+            int bar_l = card.left + 10;
+            int bar_r = card.right - 10;
+            int bar_t = card.top + 28;
+            int bar_b = card.top + 36;
+            RECT r_bar_bg = {bar_l, bar_t, bar_r, bar_b};
+            HBRUSH bar_bg = CreateSolidBrush(RGB(24, 24, 27));
+            FillRect(hdc, &r_bar_bg, bar_bg);
+            DeleteObject(bar_bg);
+
+            int fill_w = (int)((bar_r - bar_l) * (e->remaining_pct / 100.0));
+            if (fill_w > 0) {
+                RECT r_fill = {bar_l, bar_t, bar_l + fill_w, bar_b};
+                HBRUSH fbr = CreateSolidBrush(e->below_baseline ? RGB(245, 158, 11) : RGB(34, 197, 94));
+                FillRect(hdc, &r_fill, fbr);
+                DeleteObject(fbr);
+            }
+            if (e->is_weekly) {
+                int bx = bar_l + (int)((bar_r - bar_l) * (e->baseline_pct / 100.0));
+                HPEN bpen = CreatePen(PS_SOLID, 2, RGB(244, 244, 245));
+                SelectObject(hdc, bpen);
+                MoveToEx(hdc, bx, bar_t - 2, NULL);
+                LineTo(hdc, bx, bar_b + 2);
+                DeleteObject(bpen);
+            }
+
+            /* Sub-info: reset countdown + baseline */
+            char cd[32], sub[140];
+            format_countdown(e->reset_utc, now_utc, cd, sizeof(cd));
+            if (e->is_weekly) {
+                snprintf(sub, sizeof(sub), "Baseline: %.1f%% (%+.1f%%)   |   Resets in %s",
+                         e->baseline_pct, e->delta_pct, cd);
+            } else {
+                snprintf(sub, sizeof(sub), "Resets in %s", cd);
+            }
+            wchar_t wsub[140];
+            MultiByteToWideChar(CP_UTF8, 0, sub, -1, wsub, ARRAYSIZE(wsub));
+            SelectObject(hdc, g_font_small);
+            SetTextColor(hdc, e->below_baseline ? RGB(253, 224, 71) : RGB(161, 161, 170));
+            RECT r_sub = {card.left + 10, card.top + 40, card.right - 10, card.bottom - 4};
+            DrawTextW(hdc, wsub, -1, &r_sub, DT_LEFT | DT_SINGLELINE);
+
+            y += 66;
+        }
+    }
+
+    /* Footer info */
+    char foot[128] = "Waiting for first check...";
+    if (state->current.fetched_utc > 0) {
+        struct tm tm_loc;
+        char tbuf[16] = "--:--:--";
+        if (localtime_s(&tm_loc, &state->current.fetched_utc) == 0) {
+            strftime(tbuf, sizeof(tbuf), "%H:%M:%S", &tm_loc);
+        }
+        char ncd[32];
+        format_countdown(state->next_check_utc, now_utc, ncd, sizeof(ncd));
+        snprintf(foot, sizeof(foot), "Checked: %s  |  Next: %s (%dm)",
+                 tbuf, state->check_in_progress ? "running..." : ncd,
+                 state->next_interval_sec / 60);
+    }
+    wchar_t wfoot[128];
+    MultiByteToWideChar(CP_UTF8, 0, foot, -1, wfoot, ARRAYSIZE(wfoot));
+    SelectObject(hdc, g_font_small);
+    SetTextColor(hdc, RGB(161, 161, 170));
+    RECT r_foot = {pad, rc->bottom - 62, w - pad, rc->bottom - 44};
+    DrawTextW(hdc, wfoot, -1, &r_foot, DT_LEFT | DT_SINGLELINE);
+}
+
+static LRESULT CALLBACK popup_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    switch (msg) {
+        case WM_PAINT: {
+            PAINTSTRUCT ps;
+            HDC hdc = BeginPaint(hwnd, &ps);
+            RECT rc;
+            GetClientRect(hwnd, &rc);
+            if (g_state) {
+                draw_popup_contents(hdc, &rc, g_state);
+            }
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+        case WM_COMMAND: {
+            int id = LOWORD(wParam);
+            if (id == ID_BTN_CLOSE) {
+                ui_hide_popup();
+                return 0;
+            } else if (id == ID_BTN_CHECK_NOW || id == ID_BTN_SNOOZE_1H ||
+                       id == ID_BTN_SNOOZE_4H || id == ID_BTN_SNOOZE_RESET ||
+                       id == ID_BTN_OPEN_ERRLOG) {
+                SendMessageW(g_main_hwnd, WM_COMMAND, wParam, lParam);
+                return 0;
+            }
+            break;
+        }
+        case WM_KEYDOWN:
+            if (wParam == VK_ESCAPE) {
+                ui_hide_popup();
+                return 0;
+            }
+            break;
+        case WM_CLOSE:
+            ui_hide_popup();
+            return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+static void register_popup_class(HINSTANCE hInst) {
+    static bool registered = false;
+    if (registered) return;
+    WNDCLASSEXW wc = {0};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = popup_wnd_proc;
+    wc.hInstance = hInst;
+    wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
+    wc.hbrBackground = g_bg_brush;
+    wc.lpszClassName = L"AgyMonitorPopupClass";
+    RegisterClassExW(&wc);
+    registered = true;
+}
+
+static void layout_popup_buttons(int width, int height, const AppState *state) {
+    SetWindowPos(g_btn_close, NULL, width - 74, 12, 60, 24, SWP_NOZORDER);
+    SetWindowPos(g_btn_check, NULL, 14, height - 36, 90, 26, SWP_NOZORDER);
+
+    bool show_snooze = (state->current.valid && state->icon_state == ICON_STATE_WARN);
+    ShowWindow(g_btn_s1h, show_snooze ? SW_SHOW : SW_HIDE);
+    ShowWindow(g_btn_s4h, show_snooze ? SW_SHOW : SW_HIDE);
+    ShowWindow(g_btn_sreset, show_snooze ? SW_SHOW : SW_HIDE);
+
+    if (show_snooze) {
+        SetWindowPos(g_btn_s1h, NULL, 112, height - 36, 76, 26, SWP_NOZORDER);
+        SetWindowPos(g_btn_s4h, NULL, 194, height - 36, 76, 26, SWP_NOZORDER);
+        SetWindowPos(g_btn_sreset, NULL, 276, height - 36, 90, 26, SWP_NOZORDER);
+    }
+
+    bool show_errlog = (!state->current.valid);
+    ShowWindow(g_btn_errlog, show_errlog ? SW_SHOW : SW_HIDE);
+    if (show_errlog) {
+        SetWindowPos(g_btn_errlog, NULL, 112, height - 36, 110, 26, SWP_NOZORDER);
+    }
+}
+
+static int calc_popup_height(const AppState *state) {
+    if (!state->current.valid) {
+        return 304;
+    }
+    int rows = state->current.count > 0 ? state->current.count : 1;
+    return 56 + rows * 66 + 70;
+}
+
+bool ui_init(HINSTANCE hInst, HWND main_hwnd, AppState *state) {
+    g_state = state;
+    g_main_hwnd = main_hwnd;
+
+    g_icons[ICON_STATE_OK] = create_status_icon(RGB(34, 197, 94));
+    g_icons[ICON_STATE_WARN] = create_status_icon(RGB(245, 158, 11));
+    g_icons[ICON_STATE_ERROR] = create_status_icon(RGB(239, 68, 68));
+
+    g_bg_brush = CreateSolidBrush(RGB(24, 24, 27));
+    g_font_title = CreateFontW(18, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+                               DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                               CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+    g_font_bold = CreateFontW(15, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+                              DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                              CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+    g_font_body = CreateFontW(14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                              DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                              CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+    g_font_small = CreateFontW(13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                               DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                               CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+
+    register_popup_class(hInst);
+    add_tray_icon(main_hwnd, state);
+    return true;
+}
+
+void ui_cleanup(HWND main_hwnd) {
+    NOTIFYICONDATAW nid = {0};
+    nid.cbSize = sizeof(nid);
+    nid.hWnd = main_hwnd;
+    nid.uID = 1;
+    Shell_NotifyIconW(NIM_DELETE, &nid);
+
+    if (g_popup) DestroyWindow(g_popup);
+    for (int i = 0; i < 3; i++) {
+        if (g_icons[i]) DestroyIcon(g_icons[i]);
+    }
+    if (g_font_title) DeleteObject(g_font_title);
+    if (g_font_bold) DeleteObject(g_font_bold);
+    if (g_font_body) DeleteObject(g_font_body);
+    if (g_font_small) DeleteObject(g_font_small);
+    if (g_bg_brush) DeleteObject(g_bg_brush);
+}
+
+void ui_handle_taskbar_created(HWND main_hwnd, const AppState *state) {
+    add_tray_icon(main_hwnd, state);
+    ui_update_tray(main_hwnd, state);
+}
+
+void ui_update_tray(HWND main_hwnd, const AppState *state) {
+    NOTIFYICONDATAW nid = {0};
+    nid.cbSize = sizeof(nid);
+    nid.hWnd = main_hwnd;
+    nid.uID = 1;
+    nid.uFlags = NIF_ICON | NIF_TIP;
+    nid.hIcon = g_icons[state->icon_state];
+
+    char tip_utf8[128] = "Agy Quota Monitor";
+    if (!state->current.valid) {
+        if (state->current.error_msg[0]) {
+            snprintf(tip_utf8, sizeof(tip_utf8), "AgyMonitor ERROR: %s", state->current.error_msg);
+        } else {
+            snprintf(tip_utf8, sizeof(tip_utf8), "AgyMonitor: Checking...");
+        }
+    } else {
+        char buf[128] = "Agy:";
+        for (int i = 0; i < state->current.count; i++) {
+            const QuotaEntry *e = &state->current.entries[i];
+            if (e->is_weekly) {
+                char tag[4];
+                snprintf(tag, sizeof(tag), "%.3s", e->model);
+                char part[32];
+                snprintf(part, sizeof(part), " %s %d%%", tag, e->remaining_pct);
+                strncat(buf, part, sizeof(buf) - strlen(buf) - 1);
+            }
+        }
+        snprintf(tip_utf8, sizeof(tip_utf8), "%s", buf);
+    }
+
+    MultiByteToWideChar(CP_UTF8, 0, tip_utf8, -1, nid.szTip, ARRAYSIZE(nid.szTip));
+    nid.szTip[ARRAYSIZE(nid.szTip) - 1] = L'\0';
+    Shell_NotifyIconW(NIM_MODIFY, &nid);
+}
+
+void ui_show_context_menu(HWND main_hwnd, const AppState *state) {
+    HMENU menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_STRING, ID_MENU_SHOW, L"Show Status");
+    SetMenuDefaultItem(menu, ID_MENU_SHOW, FALSE);
+    AppendMenuW(menu, MF_STRING, ID_MENU_CHECK_NOW, L"Check Now");
+    AppendMenuW(menu, MF_STRING, ID_MENU_OPEN_LOGS, L"Open Logs Folder");
+    AppendMenuW(menu, MF_STRING | (is_startup_enabled() ? MF_CHECKED : 0),
+                ID_MENU_STARTUP, L"Start with Windows");
+    AppendMenuW(menu, MF_STRING | (state->snooze_count > 0 ? 0 : MF_GRAYED),
+                ID_MENU_CLEAR_SNOOZE, L"Clear Snoozes");
+    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(menu, MF_STRING, ID_MENU_EXIT, L"Exit");
+
+    POINT pt;
+    GetCursorPos(&pt);
+    SetForegroundWindow(main_hwnd);
+    TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, 0, main_hwnd, NULL);
+    PostMessageW(main_hwnd, WM_NULL, 0, 0);
+    DestroyMenu(menu);
+}
+
+void ui_show_popup(HINSTANCE hInst, HWND main_hwnd, AppState *state, bool activate) {
+    g_state = state;
+    g_main_hwnd = main_hwnd;
+
+    const int width = 382;
+    int height = calc_popup_height(state);
+
+    RECT wa;
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+    int x = wa.right - width - 12;
+    int y = wa.bottom - height - 12;
+
+    if (!g_popup) {
+        g_popup = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            L"AgyMonitorPopupClass",
+            L"Agy Quota Monitor",
+            WS_POPUP | WS_BORDER,
+            x, y, width, height,
+            main_hwnd, NULL, hInst, NULL
+        );
+
+        g_btn_close = CreateWindowW(L"BUTTON", L"Close", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                    0, 0, 60, 24, g_popup, (HMENU)ID_BTN_CLOSE, hInst, NULL);
+        g_btn_check = CreateWindowW(L"BUTTON", L"Check Now", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                    0, 0, 90, 26, g_popup, (HMENU)ID_BTN_CHECK_NOW, hInst, NULL);
+        g_btn_s1h = CreateWindowW(L"BUTTON", L"Snooze 1h", WS_CHILD | BS_PUSHBUTTON,
+                                  0, 0, 76, 26, g_popup, (HMENU)ID_BTN_SNOOZE_1H, hInst, NULL);
+        g_btn_s4h = CreateWindowW(L"BUTTON", L"Snooze 4h", WS_CHILD | BS_PUSHBUTTON,
+                                  0, 0, 76, 26, g_popup, (HMENU)ID_BTN_SNOOZE_4H, hInst, NULL);
+        g_btn_sreset = CreateWindowW(L"BUTTON", L"Until Reset", WS_CHILD | BS_PUSHBUTTON,
+                                     0, 0, 90, 26, g_popup, (HMENU)ID_BTN_SNOOZE_RESET, hInst, NULL);
+        g_btn_errlog = CreateWindowW(L"BUTTON", L"Open Error Log", WS_CHILD | BS_PUSHBUTTON,
+                                     0, 0, 110, 26, g_popup, (HMENU)ID_BTN_OPEN_ERRLOG, hInst, NULL);
+
+        SendMessageW(g_btn_close, WM_SETFONT, (WPARAM)g_font_small, TRUE);
+        SendMessageW(g_btn_check, WM_SETFONT, (WPARAM)g_font_small, TRUE);
+        SendMessageW(g_btn_s1h, WM_SETFONT, (WPARAM)g_font_small, TRUE);
+        SendMessageW(g_btn_s4h, WM_SETFONT, (WPARAM)g_font_small, TRUE);
+        SendMessageW(g_btn_sreset, WM_SETFONT, (WPARAM)g_font_small, TRUE);
+        SendMessageW(g_btn_errlog, WM_SETFONT, (WPARAM)g_font_small, TRUE);
+    }
+
+    SetWindowPos(g_popup, HWND_TOPMOST, x, y, width, height,
+                 activate ? SWP_SHOWWINDOW : (SWP_SHOWWINDOW | SWP_NOACTIVATE));
+    layout_popup_buttons(width, height, state);
+    InvalidateRect(g_popup, NULL, TRUE);
+    if (activate) {
+        SetForegroundWindow(g_popup);
+    }
+}
+
+void ui_hide_popup(void) {
+    if (g_popup) {
+        ShowWindow(g_popup, SW_HIDE);
+    }
+}
+
+void ui_refresh_popup(const AppState *state) {
+    if (g_popup && IsWindowVisible(g_popup)) {
+        const int width = 382;
+        int height = calc_popup_height(state);
+        RECT wa;
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+        int x = wa.right - width - 12;
+        int y = wa.bottom - height - 12;
+        SetWindowPos(g_popup, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE);
+        layout_popup_buttons(width, height, state);
+        InvalidateRect(g_popup, NULL, TRUE);
+    }
+}
+
+bool ui_is_popup_visible(void) {
+    return (g_popup != NULL && IsWindowVisible(g_popup));
+}

@@ -1,0 +1,336 @@
+#include "usage.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
+
+static void safe_copy(char *dst, size_t dst_sz, const char *src, size_t len) {
+    if (dst_sz == 0) return;
+    size_t n = (len < dst_sz - 1) ? len : (dst_sz - 1);
+    memcpy(dst, src, n);
+    dst[n] = '\0';
+}
+
+static void trim_ws(char *s) {
+    size_t len = strlen(s);
+    while (len > 0 && (s[len - 1] == ' ' || s[len - 1] == '\t' ||
+                       s[len - 1] == '\r' || s[len - 1] == '\n')) {
+        s[--len] = '\0';
+    }
+    size_t start = 0;
+    while (s[start] == ' ' || s[start] == '\t') {
+        start++;
+    }
+    if (start > 0) {
+        memmove(s, s + start, len - start + 1);
+    }
+}
+
+static bool contains_icase(const char *haystack, const char *needle) {
+    size_t nlen = strlen(needle);
+    if (nlen == 0) return true;
+    for (const char *p = haystack; *p; p++) {
+        size_t i = 0;
+        while (i < nlen && p[i] &&
+               tolower((unsigned char)p[i]) == tolower((unsigned char)needle[i])) {
+            i++;
+        }
+        if (i == nlen) return true;
+    }
+    return false;
+}
+
+static bool parse_iso8601_utc(const char *iso, time_t *out_utc) {
+    int y, m, d, H, M, S;
+    /* Accept YYYY-MM-DDTHH:MM:SSZ or YYYY-MM-DDTHH:MM:SS.fffZ */
+    if (sscanf(iso, "%4d-%2d-%2dT%2d:%2d:%2d", &y, &m, &d, &H, &M, &S) != 6) {
+        return false;
+    }
+    if (y < 2020 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31 ||
+        H < 0 || H > 23 || M < 0 || M > 59 || S < 0 || S > 60) {
+        return false;
+    }
+    size_t len = strlen(iso);
+    if (len < 20 || iso[len - 1] != 'Z') {
+        return false;
+    }
+    struct tm t = {0};
+    t.tm_year = y - 1900;
+    t.tm_mon = m - 1;
+    t.tm_mday = d;
+    t.tm_hour = H;
+    t.tm_min = M;
+    t.tm_sec = S;
+    time_t res = _mkgmtime(&t);
+    if (res == (time_t)-1) {
+        return false;
+    }
+    *out_utc = res;
+    return true;
+}
+
+static bool parse_pct(const char *s, int *out_pct) {
+    char *end = NULL;
+    long val = strtol(s, &end, 10);
+    if (end == s) return false;
+    while (*end == ' ' || *end == '\t') end++;
+    if (*end != '%') return false;
+    end++;
+    while (*end == ' ' || *end == '\t') end++;
+    if (*end != '\0') return false;
+    if (val < 0 || val > 100) return false;
+    *out_pct = (int)val;
+    return true;
+}
+
+bool parse_agy_usage(const char *output, time_t now_utc, UsageSnapshot *out) {
+    memset(out, 0, sizeof(*out));
+    out->fetched_utc = now_utc;
+    safe_copy(out->raw_output, sizeof(out->raw_output), output ? output : "",
+              output ? strlen(output) : 0);
+
+    if (!output || output[0] == '\0') {
+        snprintf(out->error_msg, sizeof(out->error_msg),
+                 "agy usage returned empty output.");
+        return false;
+    }
+
+    const char *p = output;
+    int line_no = 0;
+    while (*p) {
+        const char *eol = strchr(p, '\n');
+        size_t line_len = eol ? (size_t)(eol - p) : strlen(p);
+        line_no++;
+
+        char line[512];
+        if (line_len >= sizeof(line)) {
+            snprintf(out->error_msg, sizeof(out->error_msg),
+                     "Line %d exceeds maximum length (API format changed?).", line_no);
+            return false;
+        }
+        safe_copy(line, sizeof(line), p, line_len);
+        trim_ws(line);
+
+        if (line[0] != '\0') {
+            if (out->count >= MAX_QUOTAS) {
+                snprintf(out->error_msg, sizeof(out->error_msg),
+                         "Too many quota lines (>%d).", MAX_QUOTAS);
+                return false;
+            }
+
+            /* Split by tab into 4 columns */
+            char *cols[4] = {0};
+            int col_idx = 0;
+            char *cur = line;
+            cols[col_idx++] = cur;
+            for (char *q = cur; *q; q++) {
+                if (*q == '\t') {
+                    *q = '\0';
+                    if (col_idx < 4) {
+                        cols[col_idx++] = q + 1;
+                    } else {
+                        snprintf(out->error_msg, sizeof(out->error_msg),
+                                 "Unexpected extra column on line %d (API format changed?).", line_no);
+                        return false;
+                    }
+                }
+            }
+            if (col_idx != 4) {
+                snprintf(out->error_msg, sizeof(out->error_msg),
+                         "Expected 4 tab-separated columns on line %d, got %d.",
+                         line_no, col_idx);
+                return false;
+            }
+
+            for (int i = 0; i < 4; i++) trim_ws(cols[i]);
+
+            QuotaEntry *e = &out->entries[out->count];
+            safe_copy(e->model, sizeof(e->model), cols[0], strlen(cols[0]));
+            safe_copy(e->limit_type, sizeof(e->limit_type), cols[1], strlen(cols[1]));
+            safe_copy(e->reset_iso, sizeof(e->reset_iso), cols[3], strlen(cols[3]));
+
+            if (e->model[0] == '\0' || e->limit_type[0] == '\0') {
+                snprintf(out->error_msg, sizeof(out->error_msg),
+                         "Empty model or limit type on line %d.", line_no);
+                return false;
+            }
+            if (!parse_pct(cols[2], &e->remaining_pct)) {
+                snprintf(out->error_msg, sizeof(out->error_msg),
+                         "Invalid percentage '%s' on line %d.", cols[2], line_no);
+                return false;
+            }
+            if (!parse_iso8601_utc(cols[3], &e->reset_utc)) {
+                snprintf(out->error_msg, sizeof(out->error_msg),
+                         "Invalid UTC timestamp '%s' on line %d.", cols[3], line_no);
+                return false;
+            }
+
+            e->is_weekly = contains_icase(e->limit_type, "weekly");
+            if (e->is_weekly) {
+                double rem_sec = difftime(e->reset_utc, now_utc);
+                if (rem_sec < 0.0) rem_sec = 0.0;
+                if (rem_sec > (double)WEEKLY_WINDOW_SEC) rem_sec = (double)WEEKLY_WINDOW_SEC;
+                e->baseline_pct = (rem_sec / (double)WEEKLY_WINDOW_SEC) * 100.0;
+                e->delta_pct = (double)e->remaining_pct - e->baseline_pct;
+                e->below_baseline = ((double)e->remaining_pct < e->baseline_pct);
+            } else {
+                e->baseline_pct = 0.0;
+                e->delta_pct = 0.0;
+                e->below_baseline = false;
+            }
+
+            out->count++;
+        }
+
+        if (!eol) break;
+        p = eol + 1;
+    }
+
+    if (out->count == 0) {
+        snprintf(out->error_msg, sizeof(out->error_msg),
+                 "No quota rows parsed from agy usage output.");
+        return false;
+    }
+
+    out->valid = true;
+    return true;
+}
+
+void fetch_and_parse_usage(UsageSnapshot *out) {
+    memset(out, 0, sizeof(*out));
+    time_t now_utc = time(NULL);
+    out->fetched_utc = now_utc;
+
+    SECURITY_ATTRIBUTES sa = {0};
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+
+    HANDLE read_pipe = NULL, write_pipe = NULL;
+    if (!CreatePipe(&read_pipe, &write_pipe, &sa, 0)) {
+        snprintf(out->error_msg, sizeof(out->error_msg),
+                 "Failed to create pipe (err=%lu).", GetLastError());
+        return;
+    }
+    SetHandleInformation(read_pipe, HANDLE_FLAG_INHERIT, 0);
+
+    STARTUPINFOW si = {0};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    si.hStdOutput = write_pipe;
+    si.hStdError = write_pipe;
+    si.hStdInput = NULL;
+
+    PROCESS_INFORMATION pi = {0};
+    wchar_t cmd[] = L"agy usage";
+
+    BOOL ok = CreateProcessW(
+        NULL,
+        cmd,
+        NULL,
+        NULL,
+        TRUE,
+        CREATE_NO_WINDOW,
+        NULL,
+        NULL,
+        &si,
+        &pi
+    );
+
+    CloseHandle(write_pipe);
+
+    if (!ok) {
+        DWORD err = GetLastError();
+        CloseHandle(read_pipe);
+        snprintf(out->error_msg, sizeof(out->error_msg),
+                 "Failed to launch 'agy usage' (Win32 error %lu). Is agy in PATH?", err);
+        return;
+    }
+
+    char buf[4096];
+    size_t total = 0;
+    DWORD bytes_read = 0;
+    while (total < sizeof(buf) - 1) {
+        if (!ReadFile(read_pipe, buf + total, (DWORD)(sizeof(buf) - 1 - total), &bytes_read, NULL) ||
+            bytes_read == 0) {
+            break;
+        }
+        total += bytes_read;
+    }
+    buf[total] = '\0';
+    CloseHandle(read_pipe);
+
+    DWORD wait_res = WaitForSingleObject(pi.hProcess, 20000);
+    if (wait_res == WAIT_TIMEOUT) {
+        TerminateProcess(pi.hProcess, 1);
+        CloseHandle(pi.hProcess);
+        CloseHandle(pi.hThread);
+        safe_copy(out->raw_output, sizeof(out->raw_output), buf, total);
+        snprintf(out->error_msg, sizeof(out->error_msg),
+                 "'agy usage' timed out after 20s.");
+        return;
+    }
+
+    DWORD exit_code = 1;
+    GetExitCodeProcess(pi.hProcess, &exit_code);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+
+    if (exit_code != 0) {
+        safe_copy(out->raw_output, sizeof(out->raw_output), buf, total);
+        snprintf(out->error_msg, sizeof(out->error_msg),
+                 "'agy usage' exited with code %lu.", exit_code);
+        return;
+    }
+
+    parse_agy_usage(buf, time(NULL), out);
+}
+
+int compute_next_interval_sec(const UsageSnapshot *cur, const UsageSnapshot *prev,
+                              bool has_prev, bool user_present) {
+    if (!cur || !cur->valid) {
+        return MIN_POLL_SEC;
+    }
+
+    double max_burn_per_hr = 0.0;
+    if (has_prev && prev && prev->valid) {
+        double elapsed_sec = difftime(cur->fetched_utc, prev->fetched_utc);
+        if (elapsed_sec >= 60.0) {
+            double elapsed_hr = elapsed_sec / 3600.0;
+            for (int i = 0; i < cur->count; i++) {
+                const QuotaEntry *c = &cur->entries[i];
+                for (int j = 0; j < prev->count; j++) {
+                    const QuotaEntry *p = &prev->entries[j];
+                    if (strcmp(c->model, p->model) == 0 &&
+                        strcmp(c->limit_type, p->limit_type) == 0 &&
+                        strcmp(c->reset_iso, p->reset_iso) == 0) {
+                        int drop = p->remaining_pct - c->remaining_pct;
+                        if (drop > 0) {
+                            double rate = (double)drop / elapsed_hr;
+                            if (rate > max_burn_per_hr) {
+                                max_burn_per_hr = rate;
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    /* Map burn rate (0 %/hr -> MAX_POLL_SEC, >= 8 %/hr -> MIN_POLL_SEC) */
+    double t = max_burn_per_hr / 8.0;
+    if (t > 1.0) t = 1.0;
+    if (t < 0.0) t = 0.0;
+
+    int interval = (int)(MAX_POLL_SEC - t * (MAX_POLL_SEC - MIN_POLL_SEC));
+
+    /* If user is away/idle, poll at least every 15 min (or slower) to save resources */
+    if (!user_present && interval < 900) {
+        interval = 900;
+    }
+
+    if (interval < MIN_POLL_SEC) interval = MIN_POLL_SEC;
+    if (interval > MAX_POLL_SEC) interval = MAX_POLL_SEC;
+    return interval;
+}
